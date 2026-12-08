@@ -3,15 +3,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DATE_DIR = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+const DATE_DIR = /^[0-9]{8}$/;
 
 function pad(value) {
   return String(value).padStart(2, '0');
 }
 
-/** Local calendar date, e.g. 2026-12-08. */
+/** Local calendar date, e.g. 20261208. */
 function getBuildDay(date = new Date()) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
 }
 
 function listDateDirs(buildRoot) {
@@ -42,7 +42,7 @@ function writeBootstrap(buildRoot) {
     "const fs = require('fs');",
     "const path = require('path');",
     '',
-    'const DATE_DIR = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;',
+    'const DATE_DIR = /^[0-9]{8}$/;',
     'const candidates = fs',
     '  .readdirSync(__dirname, { withFileTypes: true })',
     '  .filter((entry) => entry.isDirectory() && DATE_DIR.test(entry.name))',

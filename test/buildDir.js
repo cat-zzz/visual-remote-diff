@@ -10,7 +10,7 @@ const dateDirs = fs.existsSync(buildRoot)
       .filter(
         (entry) =>
           entry.isDirectory() &&
-          /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(entry.name) &&
+          /^[0-9]{8}$/.test(entry.name) &&
           fs.existsSync(path.join(buildRoot, entry.name, 'extension.js'))
       )
       .map((entry) => entry.name)
