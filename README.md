@@ -1,28 +1,88 @@
+<div align="center">
+
 # Visual Remote Diff
 
-在 VS Code 侧边栏中对比**本地工作区**与**远端 SSH/SFTP 目录**的源码差异：只显示有差异的文件，保留文件夹层级，点击文件即可在原生 Diff 编辑器中查看「左侧远端 / 右侧本地」。
+**在 VS Code 侧边栏中直观对比本地工作区与远端 SSH/SFTP 目录的源码差异**
 
+只展示存在差异的文件并保留完整文件夹层级，点击即可在原生 Diff 编辑器中查看「左侧远端 ↔ 右侧本地」。
 
-## 功能
+[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](./package.json)
+[![VS Code Engine](https://img.shields.io/badge/VS%20Code-%3E%3D1.95.0-007ACC.svg?logo=visualstudiocode)](https://code.visualstudio.com/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9%2B-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Runtime Deps](https://img.shields.io/badge/runtime%20deps-ssh2%20only-2ea44f.svg)](./package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-- **专属侧边栏面板**：以项目根目录为顶层节点，只展示存在差异的文件，保留文件夹层级；子文件夹首次加载时默认折叠，统计信息显示在悬停提示中。
-- **与资源管理器一致的图标**：文件和文件夹使用当前文件图标主题（与资源管理器相同）；差异状态通过文件名颜色（Git 装饰色）和悬停提示表达。
-- **原生 Diff**：点击文件节点，左侧为远端文件（虚拟文档）、右侧为本地文件；单侧存在的文件用空白侧对比，布局与 Git 面板一致（跟随 VS Code 原生 Diff 编辑器）。
-- **兼容 `sftp.json`**：读取 `host`、`port`、`username`、`password`、`privateKeyPath`、`passphrase`、`remotePath`、`ignore`，并支持 `profiles` 多配置与 JSONC 注释。
-- **智能忽略**：内置 `.git`、`build`、`debug`、`install`、`third_party`、`.idea`、`.vscode`、`.claude`、`.codex`、`node_modules` 等目录，支持 glob、目录前缀与 `!` 反忽略。
-- **快速比对**：先用文件大小 / mtime 过滤，再对候选文件计算 SHA-256；可忽略 CRLF / LF 差异，二进制文件不会被误判。
-- **并发与取消**：远端目录扫描、内容比对均可配置并发数，带进度通知与取消按钮。
-- **远端视角**：Diff 编辑器固定为左侧远端、右侧本地；文件名颜色与 Diff 编辑器一致（仅本地存在为新增色，仅远端存在为删除色）。
-- **快捷操作**：刷新、上传本地覆盖远端、下载远端覆盖本地（文件和文件夹均可，文件夹会递归处理整个子目录）、复制远端路径、打开本地文件。
-- **配置感知**：修改 `visualRemoteDiff.*` 或 `sftp.json` 后会提示刷新；激活后可自动扫描。
+[核心特性](#核心特性) ·
+[安装](#安装) ·
+[快速开始](#快速开始) ·
+[配置参考](#配置参考) ·
+[界面与操作](#界面与操作) ·
+[原理与架构](#原理与架构) ·
+[安全与限制](#安全与限制) ·
+[开发与构建](#开发与构建)
+
+</div>
+
+```text
+活动栏 [Remote Diff]                   原生 Diff 编辑器（左侧远端 ↔ 右侧本地）
+├─ ▼ my-project/                       ┌──────────────────────────┬──────────────────────────┐
+│  ├─ ▶ src/          (默认折叠)        │ 远端 vrd-remote:/app.ts   │ 本地 /workspace/app.ts   │
+│  ├─ ● README.md     (已修改)          │ - const port = 3000;     │ + const port = 8080;     │
+│  ├─ ● .env.local    (仅本地)          │   export default port;   │   export default port;   │
+│  └─ ● deploy.sh     (仅远端)          └──────────────────────────┴──────────────────────────┘
+```
+
+---
+
+## 核心特性
+
+- **专属侧边栏差异树**：以工作区文件夹为根节点默认展开，子目录首次加载默认折叠并记住后续展开状态；悬停节点即可查看差异统计、文件大小与修改时间。
+- **原生 Diff 与远端视角**：固定「左侧远端（只读虚拟文档 `/<relPath>`）、右侧本地」布局，单侧存在的文件以空文档对比，文件名使用资源管理器同款文件图标与 Git 装饰色。
+- **高性能分级比对**：大小与 `mtime` 接近时快速跳过，必要时通过流式 SHA-256 校验内容；支持忽略 CRLF / LF 换行符差异，且前 8 KB 含 NUL 字节的二进制文件不会被误判。
+- **开箱兼容 `sftp.json`**：直接读取常见 SFTP 扩展的配置文件，支持 JSONC 注释与尾随逗号、`profiles` 多环境切换，无配置文件时也可完全通过 VS Code 设置工作。
+- **安全可控的双向同步**：支持单文件与文件夹递归上传/下载（保留时间戳、支持进度取消），覆盖操作默认模态确认，同步完成后直接在内存中移除已一致节点，无需全量重扫。
+- **极简依赖与稳健连接**：运行时仅依赖 `ssh2`（Glob 与 JSONC 解析器均自研无外部依赖），内置懒连接、断线自动重连、15 秒 SSH Keepalive 与 60 秒 SFTP 操作超时保护。
+
+---
+
+## 安装
+
+### 环境要求
+
+- **VS Code**：`1.95.0` 或更高版本
+- **Node.js**：`20+`（仅从源码编译或打包时需要）
+
+### 从源码构建并安装 VSIX
+
+目前尚未发布至 VS Code Marketplace，可通过仓库脚本打包为 `.vsix` 安装包后本地安装：
+
+```bash
+git clone https://github.com/cat-zzz/visual-remote-diff.git
+cd visual-remote-diff
+npm install
+npm run package
+# 生成：build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
+```
+
+安装生成的扩展包（二选一）：
+
+```bash
+# 方式 1：命令行安装（将日期替换为实际构建日期）
+code --install-extension build/20261208/visual-remote-diff-0.1.0.vsix
+```
+
+- **方式 2**：在 VS Code 扩展面板右上角 `...` 菜单中选择 **从 VSIX 安装...（Install from VSIX...）**，选中上述 `.vsix` 文件即可。
+
+---
 
 ## 快速开始
 
-1. 用 VS Code 打开本地项目文件夹。
-2. 在项目里创建 `.vscode/sftp.json`（也可以使用现有的 SFTP 扩展配置）：
+1. 在 VS Code 中打开需要对比的本地项目文件夹。
+2. 在工作区根目录创建 `.vscode/sftp.json`（若已有其他 SFTP 扩展的配置文件可直接复用）：
 
-   ```json
+   ```jsonc
    {
+     // 支持 // 与 /* */ 注释以及尾随逗号
      "host": "192.168.1.10",
      "port": 22,
      "username": "dev",
@@ -32,18 +92,49 @@
    }
    ```
 
-   使用密码时把 `privateKeyPath` 换成 `"password": "..."`。
+   - 使用密码认证时，可将 `privateKeyPath` 替换为 `"password": "..."`（同时支持 `keyboard-interactive`）。
+   - 使用 SSH Agent 时，可省略密钥与密码字段（类 Unix 系统默认回退 `SSH_AUTH_SOCK`，或显式填写 `"agent"`）。
 
-3. 点击活动栏中的 **Remote Diff** 图标，再点击标题栏的刷新按钮（或执行命令 `Remote Diff: 刷新差异`）。
-4. 展开目录树，点击有差异的文件即可打开 Diff。
+   <details>
+   <summary>多环境 <code>profiles</code> 配置示例（点击展开）</summary>
 
-如果没有任何 `sftp.json`，也可以在设置中配置 `visualRemoteDiff.connection.host`、`username`、`privateKeyPath`、`remotePath` 等字段。
+   ```jsonc
+   {
+     "port": 22,
+     "username": "dev",
+     "privateKeyPath": "~/.ssh/id_ed25519",
+     "defaultProfile": "staging",
+     "profiles": {
+       "staging": {
+         "host": "10.0.1.20",
+         "remotePath": "/srv/staging/my-project"
+       },
+       "production": {
+         "host": "10.0.2.30",
+         "remotePath": "/srv/prod/my-project",
+         "hostFingerprint": "SHA256:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+       }
+     }
+   }
+   ```
 
-## 配置
+   > 运行时会以顶层字段为基底，再用选中的 `profile` 字段覆盖；可通过设置 `visualRemoteDiff.profile` 切换环境。
 
-### sftp.json
+   </details>
 
-默认依次查找（相对工作区根目录）：
+3. 点击活动栏中的 **Remote Diff** 图标（默认激活后 300ms 会自动执行一次扫描），或点击视图标题栏的刷新按钮 / 运行命令 `Remote Diff: 刷新差异`。
+4. 展开侧边栏目录树，单击任意有差异的文件即可在原生 Diff 编辑器中查看对比。
+
+> [!TIP]
+> 如果工作区尚未创建配置文件，可点击视图欢迎页的 **打开 / 创建配置** 自动生成 `.vscode/sftp.json` 模板；也可以完全不建配置文件，直接在 VS Code 设置中配置 `visualRemoteDiff.connection.*`。
+
+---
+
+## 配置参考
+
+### `sftp.json` 配置文件
+
+未指定 `visualRemoteDiff.sftpJsonPath` 时，扩展会按以下顺序相对工作区根目录查找配置文件：
 
 1. `.vscode/sftp.json`
 2. `sftp.json`
@@ -51,58 +142,85 @@
 4. `.vscode/sftp.jsonc`
 5. `sftp.jsonc`
 
-可通过 `visualRemoteDiff.sftpJsonPath` 指定其他路径。文件支持 `//`、`/* */` 注释和尾随逗号。
+#### 支持的字段
 
-| 字段 | 说明 |
-| --- | --- |
-| `host` | 必填，SSH 主机名或 IP |
-| `port` | 默认 `22` |
-| `username` | 必填，SSH 用户名 |
-| `password` | 密码（与私钥二选一或同时提供） |
-| `privateKeyPath` | 私钥路径，支持 `~`；相对路径优先相对工作区根目录解析 |
-| `passphrase` | 加密私钥的口令 |
-| `remotePath` | 远端根目录；留空表示登录用户主目录，支持 `~/xxx` |
-| `ignore` | 额外忽略规则数组（glob），见下文 |
-| `profiles` / `defaultProfile` | 多配置；使用 `visualRemoteDiff.profile` 选择，留空用 `defaultProfile` 或第一个 profile |
-| `hostFingerprint` | 可选，期望的主机密钥指纹（`SHA256:...` 或 `MD5:...`） |
-| `agent` | 可选，SSH Agent socket 路径 |
+| 字段 | 必填 | 默认值 | 说明 |
+| --- | :---: | --- | --- |
+| `host` | 是 | — | SSH 主机名或 IP |
+| `port` | 否 | `22` | SSH 端口（1–65535） |
+| `username` | 是 | — | SSH 登录用户名 |
+| `password` | 否 | — | 登录密码（支持普通密码及 `keyboard-interactive`） |
+| `privateKeyPath` | 否 | — | 私钥路径，支持 `~`；相对路径优先按工作区根目录解析，其次按配置文件所在目录解析 |
+| `passphrase` | 否 | — | 加密私钥的解锁口令 |
+| `remotePath` | 否 | `""` | 远端根目录；留空或 `~` 表示登录用户主目录，支持 `~/xxx` |
+| `ignore` | 否 | `[]` | 额外忽略规则（glob 数组） |
+| `profiles` / `defaultProfile` | 否 | — | 多环境配置映射及默认环境名；可通过 `visualRemoteDiff.profile` 覆盖选择 |
+| `hostFingerprint` | 否 | — | 期望主机密钥指纹（`SHA256:...` 或 `MD5:...`） |
+| `agent` | 否 | — | SSH Agent socket 路径 |
 
-其余字段（如 `watcher`、`uploadOnSave`、`syncOption`）会被忽略。
+其他 SFTP 扩展常用字段（如 `name`、`watcher`、`uploadOnSave`、`syncOption`）会被安全忽略，不会影响使用。
 
-**优先级**：`sftp.json` 中的字段优先；缺失字段回退到 `visualRemoteDiff.connection.*` 设置；两者都没有时使用默认值。有效忽略规则 = 内置默认规则（可关闭）+ `sftp.json` 的 `ignore` + 设置 `visualRemoteDiff.ignore`。
+#### 配置优先级
+
+- **连接字段**：`sftp.json` 中的非空字段优先；缺失字段自动回退到对应的 `visualRemoteDiff.connection.*`（以及 `visualRemoteDiff.hostFingerprint`）设置；两者均未设置时使用默认值。
+- **忽略规则**：按 `内置默认规则（useDefaultIgnores 开启时）` → `sftp.json 中的 ignore` → `visualRemoteDiff.ignore` 的顺序合并，后出现的 `!` 反忽略规则可覆盖前面的规则。
+
+---
 
 ### 扩展设置
 
-| 设置 | 默认值 | 说明 |
-| --- | --- | --- |
-| `visualRemoteDiff.sftpJsonPath` | `""` | 自定义配置文件路径；留空自动查找 |
-| `visualRemoteDiff.profile` | `""` | `profiles` 中选择的 profile 名称 |
-| `visualRemoteDiff.workspaceFolder` | `""` | 多根工作区中选择用于比对的文件夹 |
-| `visualRemoteDiff.connection.host` / `port` / `username` / `password` | — | 无 `sftp.json` 或字段缺失时的回退连接信息 |
-| `visualRemoteDiff.connection.privateKeyPath` / `passphrase` / `agent` | — | 同上 |
-| `visualRemoteDiff.connection.remotePath` | `""` | 同上 |
-| `visualRemoteDiff.hostFingerprint` | `""` | 固定主机密钥指纹，防止中间人替换主机 |
-| `visualRemoteDiff.ignore` | `[]` | 额外忽略规则，`!` 可取消内置规则 |
-| `visualRemoteDiff.useDefaultIgnores` | `true` | 是否使用内置忽略目录 |
-| `visualRemoteDiff.concurrency` | `6` | 远端目录扫描并发数（1–32） |
-| `visualRemoteDiff.compareConcurrency` | `4` | 内容比对并发数（1–32） |
-| `visualRemoteDiff.ignoreLineEndings` | `true` | 比对时忽略 CRLF / LF 差异 |
-| `visualRemoteDiff.fastFilter` | `true` | 大小相同且 mtime 相差 ≤ 2 秒时跳过哈希（速度优先；如需每次都校验内容请关闭） |
-| `visualRemoteDiff.maxCompareFileSizeMB` | `16` | 超过该大小的文件只比较大小 / mtime；`0` 表示不限制 |
-| `visualRemoteDiff.connectTimeoutMs` | `15000` | SSH 连接超时 |
-| `visualRemoteDiff.followDirectorySymlinks` | `false` | 是否跟随指向目录的符号链接 |
-| `visualRemoteDiff.autoRefresh` | `true` | 扩展激活后自动扫描一次 |
+所有设置均位于 `visualRemoteDiff.*` 命名空间下：
 
-## 忽略规则
+#### 配置文件与工作区
 
-规则同时应用于本地与远端，匹配的是相对路径（统一用 `/`）：
+| 设置项 | 默认值 | 作用域 | 说明 |
+| --- | --- | --- | --- |
+| `visualRemoteDiff.sftpJsonPath` | `""` | `resource` | 自定义配置文件路径（支持 `~`、工作区相对路径或绝对路径）；留空按默认顺序查找 |
+| `visualRemoteDiff.profile` | `""` | `resource` | 使用 `sftp.json` 中 `profiles` 下的指定环境；留空依次取 `defaultProfile` 或首个 profile |
+| `visualRemoteDiff.workspaceFolder` | `""` | `window` | 多根工作区中指定用于比对的文件夹名或路径；留空优先选择含 `sftp.json` 的文件夹，否则取第一个 |
 
-- 不含 `/` 的模式匹配任意层级的同名文件或目录，例如 `node_modules`、`*.log`、`.git`。
-- 支持 `*`、`?`、`**`、`{ts,js}`、`[0-9]`。
-- 以 `/` 结尾表示只匹配目录：`build/` 不会忽略名为 `build` 的普通文件。
-- `!` 表示取消忽略，按顺序后者覆盖前者：`["*.log", "!keep.log"]`。
+#### 连接回退与主机校验
 
-内置默认规则：
+| 设置项 | 默认值 | 作用域 | 说明 |
+| --- | --- | --- | --- |
+| `visualRemoteDiff.connection.host` | `""` | `resource` | 回退 SSH 主机名或 IP（仅在无 `sftp.json` 或字段缺失时生效） |
+| `visualRemoteDiff.connection.port` | `22` | `resource` | 回退 SSH 端口 |
+| `visualRemoteDiff.connection.username` | `""` | `resource` | 回退 SSH 用户名 |
+| `visualRemoteDiff.connection.password` | `""` | `resource` | 回退 SSH 密码（VS Code 设置以明文保存，建议改用私钥或 SSH Agent） |
+| `visualRemoteDiff.connection.privateKeyPath` | `""` | `resource` | 回退私钥路径，支持 `~` 与工作区相对路径 |
+| `visualRemoteDiff.connection.passphrase` | `""` | `resource` | 回退私钥口令 |
+| `visualRemoteDiff.connection.remotePath` | `""` | `resource` | 回退远端根目录；留空表示主目录，支持 `~/` |
+| `visualRemoteDiff.connection.agent` | `""` | `resource` | 回退 SSH Agent socket 路径；未提供密码和私钥时自动使用 `SSH_AUTH_SOCK` |
+| `visualRemoteDiff.hostFingerprint` | `""` | `resource` | 期望的远端主机密钥指纹（如 `SHA256:xxxx` 或 `MD5:xx:xx...`）；留空接受任意密钥并在日志输出指纹 |
+| `visualRemoteDiff.connectTimeoutMs` | `15000` | `resource` | SSH 连接超时毫秒数（范围 `1000`–`600000`） |
+
+#### 忽略、并发与比对策略
+
+| 设置项 | 默认值 | 作用域 | 说明 |
+| --- | --- | --- | --- |
+| `visualRemoteDiff.ignore` | `[]` | `resource` | 附加忽略规则（glob 数组），支持 `!` 取消内置或前置规则 |
+| `visualRemoteDiff.useDefaultIgnores` | `true` | `resource` | 是否启用内置默认忽略目录列表 |
+| `visualRemoteDiff.concurrency` | `6` | `resource` | 远端目录递归扫描并发数（`1`–`32`） |
+| `visualRemoteDiff.compareConcurrency` | `4` | `resource` | 同名文件内容比对并发数（`1`–`32`） |
+| `visualRemoteDiff.ignoreLineEndings` | `true` | `resource` | 比对时忽略 CRLF 与 LF 换行符差异（自动跳过二进制文件） |
+| `visualRemoteDiff.fastFilter` | `true` | `resource` | 大小相同且 `mtime` 相差 ≤ 2 秒时跳过 SHA-256 内容哈希 |
+| `visualRemoteDiff.maxCompareFileSizeMB` | `16` | `resource` | 超过该大小（MB）的文件只比对大小与 `mtime`，不读取内容计算哈希；`0` 表示不限制 |
+| `visualRemoteDiff.followDirectorySymlinks` | `false` | `resource` | 是否跟随指向目录的符号链接（已内置 `realpath` 防环，仍建议慎用） |
+| `visualRemoteDiff.autoRefresh` | `true` | `window` | 扩展激活后自动执行一次差异扫描 |
+
+---
+
+### 忽略规则
+
+忽略规则同时作用于本地与远端扫描阶段，匹配对象为统一使用 `/` 分隔的相对路径：
+
+- **无 `/` 的模式**（如 `node_modules`、`*.log`、`.git`）：在任意目录层级匹配同名文件或目录。
+- **含 `/` 的模式**（如 `src/**/*.map`）：从工作区/远端根目录起按路径匹配；支持 `*`、`?`、`**`、`{a,b}`、`[abc]`、`[!abc]`。
+- **仅目录模式**：以 `/` 结尾（如 `build/`）只匹配目录及其子孙路径，不会误忽略名为 `build` 的普通文件。
+- **反忽略与注释**：以 `!` 开头表示取消忽略，按规则顺序后者覆盖前者（例如 `["*.log", "!keep.log"]`）；空行与 `#` 开头行会被忽略。
+
+<details>
+<summary>查看内置的 29 条默认忽略规则（<code>DEFAULT_IGNORE_PATTERNS</code>）</summary>
 
 ```text
 .git .svn .hg .vs .idea .vscode .claude .codex .cursor
@@ -113,92 +231,170 @@ third_party third-party 3rdparty 3rd_party vendor target
 .DS_Store
 ```
 
-如果希望比对 `install/` 等内容，可在设置中写 `"visualRemoteDiff.ignore": ["!install"]`，或关闭 `useDefaultIgnores`。
+如需比对默认忽略列表中的目录（例如 `install/`），可在配置中添加 `"!install"`，或将 `visualRemoteDiff.useDefaultIgnores` 设为 `false`。
 
-## 差异判定
+</details>
 
-1. 递归扫描本地与远端（忽略规则对两侧同时生效），得到相对路径集合。
-2. 仅本地存在 → `A`（仅本地）；仅远端存在 → `D`（仅远端）。
-3. 两侧都存在：
-   - 大小不同 → 默认直接判定为 `M`；若开启 `ignoreLineEndings`，会再比较去除 CR 后的 SHA-256，只有换行符不同则视为一致。
-   - 大小相同 → `fastFilter` 开启且 mtime 相差 ≤ 2 秒时视为一致；否则计算两侧 SHA-256。
-   - 超过 `maxCompareFileSizeMB` 的文件不读取内容，使用大小 / mtime 判断。
-4. 二进制文件（前 8 KB 含 NUL）在哈希时不会去除 CR，避免把不同二进制误判为相同。
-5. 上传 / 下载使用逐字节复制，完成后本地与远端内容必然一致，因此直接在内存中移除对应节点，无需再次扫描；只有点击刷新或配置变更时才会执行全量比较。
+---
 
 ## 界面与操作
 
-- 顶层显示项目根目录（工作区文件夹名），默认展开；其下的子文件夹首次加载时默认折叠，之后刷新会保留你的展开状态；差异统计显示在悬停提示中。
-- 文件节点只显示文件名，并使用资源管理器同款文件图标；颜色与 Diff 编辑器保持一致：文件只存在于 Diff 右侧时显示新增色，只存在于左侧时显示删除色，两侧都存在时显示修改色。悬停可查看相对路径、状态、本地 / 远端的大小与修改时间。
-- 单击文件即可打开差异，编辑器中左侧为远端、右侧为本地；仅一侧存在时，缺失的一侧显示为空文件，文件路径与语言保持一致。
-- Diff 编辑器沿用 VS Code 原生行为（与 Git 面板的差异视图一致），不会强制并排或内联布局。
-- 文件右键菜单 / 行内按钮：
-  - **上传本地覆盖远端**（会弹出模态确认）
-  - **下载远端覆盖本地**（会弹出模态确认，可取消）
-  - **复制远端路径**（仅远端存在的文件没有可复制路径）
-  - **打开本地文件**
-- 文件夹（含项目根目录）行内按钮：**上传本地文件覆盖远端** / **下载远端文件覆盖本地**，会递归处理该文件夹及其所有子目录中的差异文件，并显示进度、支持取消。同步完成后直接在树中移除已一致的文件，**不会重新扫描整个目录**。
-- 覆盖确认弹窗提供 **覆盖并本窗口内不再提示** 按钮：点击后会执行本次覆盖，并在当前 VS Code 窗口内跳过同方向（上传或下载）的后续确认。该选择只保存在内存中，重新加载窗口或新开窗口后会恢复提示。
-- 二进制文件不会显示乱码文本 Diff，而是给出上传 / 下载选项。
-- 远端文件超过 50 MB 时不会载入编辑器，可选择下载到本地。
-- 状态栏显示当前差异数量，点击可刷新。
-- 若尚未创建 `.vscode/sftp.json`，欢迎页的“打开 / 创建配置”会生成模板并打开；没有打开项目文件夹时会提示先打开文件夹或改用扩展设置。
-- 扫描过程中可在进度通知中点击取消，或执行 `Remote Diff: 取消扫描`。
+### 差异状态说明
 
-## 安全说明
+| 状态 | 树节点标签与装饰色 | Diff 编辑器（左 ↔ 右） | 支持的快捷操作 |
+| --- | --- | --- | --- |
+| **已修改 (`modified`)** | Git 修改色 | 左侧远端文件 ↔ 右侧本地文件 | 打开差异、上传覆盖远端、下载覆盖本地、复制远端路径、打开本地文件 |
+| **仅本地 (`localOnly`)** | Git 新增色 | 左侧空文件 ↔ 右侧本地文件 | 打开差异、上传覆盖远端、打开本地文件 |
+| **仅远端 (`remoteOnly`)** | Git 删除色 | 左侧远端文件 ↔ 右侧空文件 | 打开差异、下载覆盖本地、复制远端路径 |
 
-- 每次连接都会把远端主机密钥指纹写入 **输出 → Remote Diff** 日志。设置 `hostFingerprint` 后会严格校验，不匹配则拒绝连接。
-- `password` / `passphrase` 保存在 `sftp.json` 或 VS Code 设置中，均为明文；优先推荐私钥或 SSH Agent。
-- 上传 / 下载都会修改文件，默认均需在模态对话框中确认；选择“覆盖并本窗口内不再提示”后，当前窗口内同方向的操作将直接执行（新窗口仍会确认）。扩展不会在没有用户操作的情况下修改任何文件。
+> [!NOTE]
+> Diff 编辑器调用 `vscode.diff` 并沿用 VS Code 原生对比布局设置，不会强制覆盖你的并排或内联视图偏好。远端文本采用只读虚拟文档协议 `vrd-remote:` 提供，并配有 64 MB 内存 LRU 缓存。
 
-## 已知限制
+### 文件与目录操作
 
-- 只比较文件；空目录不会出现在树中。
-- 不比较权限、属主等文件属性，也不会删除远端或本地的多余文件。
-- 目录符号链接默认不跟随（防止循环）；文件符号链接会被解析为文件。
-- 文本按 UTF-8 读取；远端非 UTF-8 源码可能显示乱码。
-- 远端 `remotePath` 必须存在且可读，否则会直接报错。
-- 多根工作区一次只比对 `visualRemoteDiff.workspaceFolder` 选择的一个文件夹。
+- **单击文件**：打开原生 Diff 编辑器；当远端文件大于 50 MB 时提示下载到本地后查看；当检测到前 8 KB 含 NUL 字节的二进制文件时，不展示乱码文本 Diff，而是直接提供上传/下载操作。
+- **文件行内/右键菜单**：
+  - **上传本地文件覆盖远端**（自动递归创建远端父目录，并尽力同步本地 `mtime`）
+  - **下载远端文件覆盖本地**（支持进度取消，自动创建本地父目录，并尽力同步远端 `mtime`）
+  - **复制远端路径**（适用于`已修改`和`仅远端`文件；`仅本地`文件无远端路径）
+  - **打开本地文件**（适用于`已修改`和`仅本地`文件）
+- **文件夹（含项目根目录）行内菜单**：提供递归**上传本地文件覆盖远端**与**下载远端文件覆盖本地**（并发度为 4，带进度与取消；若部分文件失败会弹窗展示前 5 条错误并支持一键打开日志）。
+- **覆盖确认与「本次不再提示」**：上传与下载均弹出模态确认框；点击 **覆盖且本次不再提示** 后，仅在当前 VS Code 窗口的内存中跳过**同方向**（上传或下载相互独立）的后续确认，重载或新建窗口后会恢复提示。
+- **状态栏与配置感知**：右下角状态栏实时显示差异数量与分类统计，点击即可刷新；修改 `visualRemoteDiff.*` 设置或工作区内的 `sftp.json` / `sftp.jsonc` 后，会取消过时扫描并提示重新刷新。
 
-## 开发
+### 命令面板
 
-```bash
-npm install
-npm run compile   # 编译到 build/<编译日期>/
-npm run watch     # 监听并编译到 build/<编译日期>/
-npm test          # 单元测试：glob、JSONC、目录树模型
+| 命令标题 | 命令 ID | 说明 |
+| --- | --- | --- |
+| `Remote Diff: 刷新差异` | `visualRemoteDiff.refresh` | 重新解析配置并扫描比对本地与远端 |
+| `Remote Diff: 打开连接配置` | `visualRemoteDiff.openConfig` | 打开现有配置文件，不存在时在 `.vscode/sftp.json` 创建模板 |
+| `Remote Diff: 显示日志` | `visualRemoteDiff.showOutput` | 打开 **Remote Diff** 输出面板查看指纹、扫描耗时与错误详情 |
+| `Remote Diff: 取消扫描` | `visualRemoteDiff.cancel` | 中断当前正在进行的目录扫描或内容比对 |
+
+---
+
+## 原理与架构
+
+### 差异判定流程
+
+```mermaid
+flowchart TD
+    A["并发递归扫描本地与远端（同步应用忽略规则）"] --> B{"路径是否存在于两侧?"}
+    B -- "仅本地" --> L["标记为 localOnly"]
+    B -- "仅远端" --> R["标记为 remoteOnly"]
+    B -- "两侧均存在" --> S{"文件大小是否相等?"}
+    S -- "相等" --> FF{"开启 fastFilter 且 mtime 差 ≤ 2s?"}
+    FF -- "是或均为 0 字节" --> EQ1["视为一致（不展示）"]
+    FF -- "否" --> LIM1{"超过 maxCompareFileSizeMB?"}
+    LIM1 -- "是" --> MT{"mtime 差 ≤ 2s?"}
+    MT -- "是" --> EQ1
+    MT -- "否" --> M["标记为 modified"]
+    LIM1 -- "否" --> H1["流式计算两侧 SHA-256（纯文本按配置剥离 CR）"]
+    H1 -- "哈希相同" --> EQ1
+    H1 -- "哈希不同" --> M
+    S -- "不相等" --> LE{"开启 ignoreLineEndings 且未超大小限制?"}
+    LE -- "否" --> M
+    LE -- "是" --> H2["去除 CR 后计算两侧 SHA-256（二进制跳过剥离）"]
+    H2 -- "哈希相同" --> EQ2["视为一致（仅换行符差异）"]
+    H2 -- "哈希不同" --> M
 ```
 
-编译产物按本地日期存放：
+> 上传或下载完成后，由于两端字节内容已完全一致，控制器会直接从内存结果中移除对应路径并刷新树视图与状态栏，并失效远端虚拟文档缓存，**不会触发重新全量扫描**。
+
+### 项目结构
+
+```text
+visual-remote-diff/
+├─ src/
+│  ├─ extension.ts          # 扩展激活入口、命令注册、配置与文件监听
+│  ├─ controller.ts         # 会话管理、扫描调度、Diff 打开、文件/目录同步与 64 MB 缓存
+│  ├─ scanner.ts            # 本地/远端并发扫描、符号链接处理与分级差异判定
+│  ├─ ssh/remoteClient.ts   # 基于 ssh2 的懒连接、指纹校验、分块读写与流式哈希
+│  ├─ config.ts             # 多候选配置文件发现、profiles 合并与回退配置解析
+│  ├─ glob.ts               # 零依赖 .gitignore 风格 Glob 匹配器
+│  ├─ jsonc.ts              # 零依赖 JSONC（注释与尾随逗号）解析器
+│  ├─ tree.ts & treeModel.ts# 侧边栏树视图、Git 装饰色、目录聚合统计与排序
+│  ├─ contentProvider.ts    # vrd-remote: 只读虚拟文档与空白占位文档提供器
+│  ├─ confirm.ts            # 按传输方向独立的内存级覆盖确认策略
+│  ├─ types.ts & util.ts    # 核心类型定义、并发控制、二进制检测与日志封装
+├─ scripts/                 # 按日期分目录编译与 VSIX 打包脚本
+├─ test/                    # 单元测试（glob/jsonc/treeModel/confirm）与可选 SFTP 集成测试
+└─ media/                   # 活动栏视图 SVG 图标
+```
+
+---
+
+## 安全与限制
+
+### 安全说明
+
+> [!WARNING]
+> 若配置中存在明文 `password` 或 `passphrase`，它们会保存在工作区 `.vscode/sftp.json` 或 VS Code 设置中。**请务必将 `.vscode/sftp.json` 加入 `.gitignore`**，并优先使用无密码私钥或 SSH Agent 认证。
+
+- **主机密钥指纹校验**：每次建立 SSH 连接都会将远端主机的 `SHA256:...` 指纹输出到 **输出 → Remote Diff** 日志；配置 `hostFingerprint` 后将执行严格比对（支持 `SHA256:` 与 `MD5:`），不匹配直接拒绝连接。
+- **远端路径安全过滤**：扫描远端目录时会自动跳过 `.`、`..` 及包含 `/`、`\` 或 `\0` 的异常条目名，防止路径穿越或跨平台路径映射异常。
+- **非受信任工作区支持**：`package.json` 已声明 `untrustedWorkspaces.supported = true`；扩展不会在未经用户触发覆盖操作时修改任何本地或远端文件。
+
+### 已知限制
+
+- 仅比对普通文件（及解析后的文件符号链接），空目录不会出现在差异树中。
+- 不比对文件权限（mode）、属主（uid/gid），同步操作也不会删除本地或远端的多余文件。
+- 目录符号链接默认不跟随（可通过 `visualRemoteDiff.followDirectorySymlinks` 开启）。
+- 远端文件内容默认按 `UTF-8` 解码显示，非 UTF-8 编码源码可能在 Diff 编辑器中出现乱码。
+- `remotePath` 必须在远端存在且具有读取权限，否则扫描会直接报错。
+- 多根工作区每次仅对比 `visualRemoteDiff.workspaceFolder` 选中的单个文件夹；`virtualWorkspaces` 暂不支持。
+- 内置文件监听器匹配 `**/{sftp.json,sftp.jsonc}`；若使用 `.sftp.json` 并修改了配置，请手动点击刷新。
+
+---
+
+## 开发与构建
+
+### 常用脚本
+
+```bash
+npm install          # 安装依赖
+npm run compile      # 编译 TypeScript 至 build/<YYYYMMDD>/
+npm run watch        # 监听源码变动并增量编译
+npm test             # 编译并运行单元测试（glob、jsonc、treeModel、confirm）
+npm run package      # 打包生成 VSIX 至 build/<YYYYMMDD>/
+```
+
+### 按日期分目录的构建产物
 
 ```text
 build/
-├─ extension.js          # 固定入口，自动加载最新的日期目录
-├─ 2026-12-08/           # 当天编译产物（JS + source map）
-│  ├─ extension.js
-│  ├─ controller.js
-│  └─ ...
-└─ 2026-12-09/
-   └─ ...
+├─ extension.js            # 稳定引导入口（自动加载最新日期目录）
+└─ 20261208/               # 当天编译产物（JS、source map 与 VSIX）
+   ├─ extension.js
+   ├─ controller.js
+   └─ visual-remote-diff-0.1.0.vsix
 ```
 
-`package.json` 的 `main` 始终指向 `build/extension.js`，因此切换日期不会影响 VS Code 加载扩展。打包时只包含**当天**的目录，历史日期目录保留在本地但不会进入 VSIX。
+- `package.json` 的 `main` 固定指向 `./build/extension.js`，按 **F5** 启动扩展开发宿主即可直接调试。
+- 编译与打包脚本会自动生成 `.vscodeignore.generated`，确保每次打包仅包含当天的构建目录。
 
-按 `F5` 启动扩展开发宿主。打包 VSIX 时使用专用脚本（会自动编译、生成仅包含当天构建的 ignore 文件，并输出到当日目录）：
+### 可选 SFTP 端到端集成测试
+
+`test/integration.test.js` 针对真实 SSH/SFTP 服务器验证目录扫描、换行符忽略、二进制识别与双向传输，默认跳过。开启方式如下：
 
 ```bash
-npm run package
-# 产物：build/<编译日期>/visual-remote-diff-0.1.0.vsix
+VRD_INTEGRATION=1 npm run test:integration
 ```
 
-可选的端到端测试（需要一台可登录的 SSH/SFTP 服务器及私钥）：
+可用环境变量（默认连接 `127.0.0.1:2222`）：
 
-```bash
-VRD_INTEGRATION=1 node --test test/integration.test.js
-```
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `VRD_SSH_HOST` | `127.0.0.1` | 测试 SSH 服务器地址 |
+| `VRD_SSH_PORT` | `2222` | 测试 SSH 端口 |
+| `VRD_SSH_USER` | `user` | 测试 SSH 用户名 |
+| `VRD_SSH_KEY` | `.test-tmp/client_key` | 测试私钥路径 |
+| `VRD_SSH_REMOTE_BASE` | `~/.cache/vrd-it-<runId>` | 远端临时测试目录基准路径 |
 
-可用环境变量：`VRD_SSH_HOST`、`VRD_SSH_PORT`、`VRD_SSH_USER`、`VRD_SSH_KEY`、`VRD_SSH_REMOTE_BASE`。
+---
 
-## License
+## 贡献与开源协议
 
-MIT
+欢迎通过 [GitHub Issues](https://github.com/cat-zzz/visual-remote-diff/issues) 反馈问题或建议，或直接提交 [Pull Request](https://github.com/cat-zzz/visual-remote-diff/pulls) 参与改进。
+
+本项目基于 [MIT License](./LICENSE) 开源。
