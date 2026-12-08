@@ -1,0 +1,348 @@
+{
+  "name": "visual-remote-diff",
+  "displayName": "Visual Remote Diff",
+  "description": "对比本地工作区与远端 SSH/SFTP 目录的源码差异，以目录树展示并在原生 Diff 编辑器中查看。",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other",
+    "SCM Providers"
+  ],
+  "keywords": [
+    "ssh",
+    "sftp",
+    "diff",
+    "remote",
+    "sync",
+    "compare"
+  ],
+  "main": "./build/extension.js",
+  "activationEvents": [
+    "onView:visualRemoteDiff.view",
+    "onCommand:visualRemoteDiff.refresh",
+    "onCommand:visualRemoteDiff.openConfig"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "visualRemoteDiff",
+          "title": "Remote Diff",
+          "icon": "media/diff.svg"
+        }
+      ]
+    },
+    "views": {
+      "visualRemoteDiff": [
+        {
+          "id": "visualRemoteDiff.view",
+          "name": "远端差异",
+          "icon": "media/diff.svg",
+          "contextualTitle": "远端差异"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "visualRemoteDiff.view",
+        "contents": "尚未连接到远端。\n\n在 `.vscode/sftp.json` 中配置连接信息，或使用扩展设置中的 `visualRemoteDiff.connection.*`。\n\n[打开 / 创建配置](command:visualRemoteDiff.openConfig)\n[刷新差异](command:visualRemoteDiff.refresh)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "visualRemoteDiff.refresh",
+        "title": "刷新差异",
+        "category": "Remote Diff",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "visualRemoteDiff.openConfig",
+        "title": "打开连接配置",
+        "category": "Remote Diff",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "visualRemoteDiff.openDiff",
+        "title": "打开差异",
+        "category": "Remote Diff",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "visualRemoteDiff.upload",
+        "title": "上传本地文件覆盖远端",
+        "category": "Remote Diff",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "visualRemoteDiff.download",
+        "title": "下载远端文件覆盖本地",
+        "category": "Remote Diff",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "visualRemoteDiff.copyRemotePath",
+        "title": "复制远端路径",
+        "category": "Remote Diff",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "visualRemoteDiff.openLocalFile",
+        "title": "打开本地文件",
+        "category": "Remote Diff",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "visualRemoteDiff.showOutput",
+        "title": "显示日志",
+        "category": "Remote Diff",
+        "icon": "$(output)"
+      },
+      {
+        "command": "visualRemoteDiff.cancel",
+        "title": "取消扫描",
+        "category": "Remote Diff"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "visualRemoteDiff.refresh",
+          "when": "view == visualRemoteDiff.view",
+          "group": "navigation@1"
+        },
+        {
+          "command": "visualRemoteDiff.openConfig",
+          "when": "view == visualRemoteDiff.view",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "visualRemoteDiff.upload",
+          "when": "view == visualRemoteDiff.view && viewItem == diffFolder",
+          "group": "inline@2"
+        },
+        {
+          "command": "visualRemoteDiff.download",
+          "when": "view == visualRemoteDiff.view && viewItem == diffFolder",
+          "group": "inline@3"
+        },
+        {
+          "command": "visualRemoteDiff.upload",
+          "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFile\\.(modified|localOnly)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "visualRemoteDiff.download",
+          "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFile\\.(modified|remoteOnly)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "visualRemoteDiff.copyRemotePath",
+          "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFile\\.(modified|remoteOnly)$/",
+          "group": "clipboard@1"
+        },
+        {
+          "command": "visualRemoteDiff.openLocalFile",
+          "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFile\\.(modified|localOnly)$/",
+          "group": "1_open@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "visualRemoteDiff.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "visualRemoteDiff.upload",
+          "when": "false"
+        },
+        {
+          "command": "visualRemoteDiff.download",
+          "when": "false"
+        },
+        {
+          "command": "visualRemoteDiff.copyRemotePath",
+          "when": "false"
+        },
+        {
+          "command": "visualRemoteDiff.openLocalFile",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Remote Diff",
+      "properties": {
+        "visualRemoteDiff.sftpJsonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "自定义 `sftp.json` 路径（相对工作区根目录或绝对路径）。留空时依次查找 `.vscode/sftp.json`、`sftp.json`、`.sftp.json`。"
+        },
+        "visualRemoteDiff.profile": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "当 `sftp.json` 使用 `profiles` 多配置时，指定要使用的 profile 名称。留空时使用 `defaultProfile` 或第一个 profile。"
+        },
+        "visualRemoteDiff.workspaceFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "多根工作区中用于比对的文件夹名称或路径。留空时自动选择包含 `sftp.json` 的文件夹，否则使用第一个文件夹。"
+        },
+        "visualRemoteDiff.connection.host": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 主机名或 IP。"
+        },
+        "visualRemoteDiff.connection.port": {
+          "type": "number",
+          "default": 22,
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 端口。"
+        },
+        "visualRemoteDiff.connection.username": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 用户名。"
+        },
+        "visualRemoteDiff.connection.password": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 密码。注意：VS Code 设置以明文保存，推荐使用私钥或 SSH Agent。"
+        },
+        "visualRemoteDiff.connection.privateKeyPath": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** 私钥路径，支持 `~` 与工作区相对路径。"
+        },
+        "visualRemoteDiff.connection.passphrase": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** 私钥口令（如私钥已加密）。"
+        },
+        "visualRemoteDiff.connection.remotePath": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** 远端根目录。留空表示登录用户的主目录，支持 `~/`。"
+        },
+        "visualRemoteDiff.connection.agent": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH Agent socket 路径。留空时在类 Unix 系统上自动使用 `SSH_AUTH_SOCK`。"
+        },
+        "visualRemoteDiff.hostFingerprint": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "可选的期望主机密钥指纹，格式如 `SHA256:xxxx`。留空时接受任意主机密钥（连接信息会写入日志）。"
+        },
+        "visualRemoteDiff.ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "markdownDescription": "附加忽略规则（glob）。例如 `**/*.log`、`dist/`、`!install`（`!` 用于取消前面的忽略）。"
+        },
+        "visualRemoteDiff.useDefaultIgnores": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "忽略常见目录：.git、build、debug、install、third_party、.idea、.vscode、.claude、.codex、node_modules 等。"
+        },
+        "visualRemoteDiff.concurrency": {
+          "type": "number",
+          "default": 6,
+          "minimum": 1,
+          "maximum": 32,
+          "scope": "resource",
+          "description": "远端目录扫描的并发数。"
+        },
+        "visualRemoteDiff.compareConcurrency": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 32,
+          "scope": "resource",
+          "description": "文件内容比对的并发数。"
+        },
+        "visualRemoteDiff.ignoreLineEndings": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "比对时忽略换行符差异（CRLF 与 LF 视为相同）。"
+        },
+        "visualRemoteDiff.fastFilter": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "使用文件大小与修改时间做快速过滤：大小相同且 mtime 接近时跳过内容哈希。"
+        },
+        "visualRemoteDiff.maxCompareFileSizeMB": {
+          "type": "number",
+          "default": 16,
+          "minimum": 0,
+          "scope": "resource",
+          "description": "超过该大小的文件只按大小 / mtime 判断，不读取内容哈希。0 表示不限制。"
+        },
+        "visualRemoteDiff.connectTimeoutMs": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 1000,
+          "scope": "resource",
+          "description": "SSH 连接超时（毫秒）。"
+        },
+        "visualRemoteDiff.followDirectorySymlinks": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "是否跟随指向目录的符号链接进行扫描（可能产生循环，慎用）。"
+        },
+        "visualRemoteDiff.autoRefresh": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "扩展激活后自动执行一次差异扫描。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "node scripts/compile.js",
+    "watch": "node scripts/compile.js --watch",
+    "package": "node scripts/package.js",
+    "test": "npm run compile && node --test test/",
+    "test:integration": "npm run compile && node --test test/integration.test.js"
+  },
+  "dependencies": {
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.0",
+    "@types/ssh2": "^1.15.6",
+    "@types/vscode": "^1.95.0",
+    "typescript": "^5.9.3"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": false
+  }
+}

@@ -1,0 +1,11 @@
+node_modules/
+build/
+*.vsix
+.vscode-test/
+*.log
+.test-tmp/
+.VSCodeCounter/
+.vscodeignore.generated
+
+# 本地 SSH 连接信息，避免把主机 / 凭据提交到仓库
+.vscode/sftp.json

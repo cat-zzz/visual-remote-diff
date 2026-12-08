@@ -1,0 +1,17 @@
+.vscode/**
+src/**
+test/**
+tsconfig.json
+package-lock.json
+.gitignore
+**/*.map
+**/*.ts
+.test-tmp/**
+.VSCodeCounter/**
+node_modules/cpu-features/**
+node_modules/nan/**
+node_modules/buildcheck/**
+scripts/**
+.vscodeignore.generated
+**/*.vsix
+build/.tsc/**
