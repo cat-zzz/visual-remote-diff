@@ -5,6 +5,10 @@
   "version": "0.1.0",
   "publisher": "local",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cat-zzz/visual-remote-diff.git"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
