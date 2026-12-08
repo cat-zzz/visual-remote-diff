@@ -2,7 +2,7 @@
 export type OverwriteDirection = 'upload' | 'download';
 
 /** Extra button shown next to the overwrite / cancel buttons. */
-export const SKIP_CONFIRM_LABEL = '覆盖并本窗口内不再提示';
+export const SKIP_CONFIRM_LABEL = '覆盖且本次不再提示';
 
 /** Injected UI call: returns the caption of the clicked button, or undefined when cancelled. */
 export type OverwritePrompt = (

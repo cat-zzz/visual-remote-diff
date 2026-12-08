@@ -487,7 +487,7 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   /**
-   * Asks for overwrite confirmation unless the user chose "覆盖并本窗口内不再提示".
+   * Asks for overwrite confirmation unless the user chose "覆盖且本次不再提示".
    * The suppression is per direction and stored on this controller instance, so
    * it only lasts for the current VS Code window; new windows prompt again.
    */
