@@ -15,3 +15,5 @@ scripts/**
 .vscodeignore.generated
 **/*.vsix
 build/.tsc/**
+docs/**
+README.zh-CN.md
