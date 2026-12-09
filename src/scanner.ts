@@ -4,6 +4,7 @@ import * as path from 'path';
 import { posix } from 'path';
 import type * as vscode from 'vscode';
 import { IgnoreMatcher } from './glob';
+import { t } from './i18n';
 import type { RemoteClient } from './ssh/remoteClient';
 import type { DiffEntry, ResolvedConfig, ScanResult } from './types';
 import {
@@ -111,9 +112,9 @@ async function scanLocalFiles(
           entries = await fs.promises.readdir(absDir, { withFileTypes: true });
         } catch (err) {
           if (!relDir) {
-            throw new Error(`无法读取本地根目录 ${absDir}：${errorMessage(err)}`);
+            throw new Error(t('Cannot read local root {0}: {1}', absDir, errorMessage(err)));
           }
-          logger.warn(`无法读取本地目录 ${absDir}：${errorMessage(err)}`);
+          logger.warn(t('Cannot read local folder {0}: {1}', absDir, errorMessage(err)));
           return [];
         }
 
@@ -213,9 +214,9 @@ async function scanRemoteFiles(
           entries = await client.readdir(absDir);
         } catch (err) {
           if (!relDir) {
-            throw new Error(`无法读取远端根目录 ${absDir}：${errorMessage(err)}`);
+            throw new Error(t('Cannot read remote root {0}: {1}', absDir, errorMessage(err)));
           }
-          logger.warn(`无法读取远端目录 ${absDir}：${errorMessage(err)}`);
+          logger.warn(t('Cannot read remote folder {0}: {1}', absDir, errorMessage(err)));
           return [];
         }
 
@@ -223,7 +224,7 @@ async function scanRemoteFiles(
         for (const entry of entries) {
           throwIfCancelled(token);
           if (!isSafeEntryName(entry.name)) {
-            logger.warn(`跳过不安全的远端文件名：${JSON.stringify(entry.name)}`);
+            logger.warn(t('Skipped unsafe remote entry name: {0}', JSON.stringify(entry.name)));
             continue;
           }
           const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
@@ -250,7 +251,7 @@ async function scanRemoteFiles(
           try {
             target = await client.stat(abs);
           } catch (err) {
-            logger.warn(`无法读取远端符号链接 ${abs}：${errorMessage(err)}`);
+            logger.warn(t('Cannot read remote symlink {0}: {1}', abs, errorMessage(err)));
             continue;
           }
           if (!target) {
@@ -306,17 +307,17 @@ export class RemoteDiffScanner {
     const matcher = new IgnoreMatcher(this.config.ignorePatterns);
     const report = createReporter(progress);
 
-    report('正在扫描本地文件…', true);
+    report(t('Scanning local files…'), true);
     const localFiles = await scanLocalFiles(root, matcher, this.config, this.logger, token, (count) =>
-      report(`正在扫描本地：${count} 个文件`)
+      report(t('Scanning local: {0} files', count))
     );
     throwIfCancelled(token);
 
-    report(`本地 ${localFiles.size} 个文件；正在连接远端…`, true);
+    report(t('Local: {0} files; connecting to remote…', localFiles.size), true);
     const remoteRoot = await this.client.resolveRoot(this.config.connection.remotePath, token);
     throwIfCancelled(token);
 
-    report(`正在扫描远端 ${remoteRoot}…`, true);
+    report(t('Scanning remote {0}…', remoteRoot), true);
     const remoteFiles = await scanRemoteFiles(
       this.client,
       remoteRoot,
@@ -324,7 +325,7 @@ export class RemoteDiffScanner {
       this.config,
       this.logger,
       token,
-      (count) => report(`正在扫描远端：${count} 个文件`)
+      (count) => report(t('Scanning remote: {0} files', count))
     );
     throwIfCancelled(token);
 
@@ -358,7 +359,7 @@ export class RemoteDiffScanner {
     let contentChecks = 0;
     let compared = 0;
     if (common.length > 0) {
-      report(`正在比对 ${common.length} 个同名文件…`, true);
+      report(t('Comparing {0} matching files…', common.length), true);
       const results = await mapLimit(
         common,
         this.config.compareConcurrency,
@@ -371,11 +372,11 @@ export class RemoteDiffScanner {
             if (isCancelledError(err) || token.isCancellationRequested) {
               throw err;
             }
-            this.logger.warn(`比对 ${item.relPath} 失败，已跳过：${errorMessage(err)}`);
+            this.logger.warn(t('Skipped {0}: comparison failed ({1})', item.relPath, errorMessage(err)));
             return undefined;
           } finally {
             compared++;
-            report(`正在比对文件内容：${compared}/${common.length}`);
+            report(t('Comparing files: {0}/{1}', compared, common.length));
           }
         },
         token

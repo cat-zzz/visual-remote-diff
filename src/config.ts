@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { t } from './i18n';
 import { parseJsonc } from './jsonc';
 import type { ConnectionConfig, ResolvedConfig } from './types';
 
@@ -93,7 +94,7 @@ function fileExistsSync(filePath: string): boolean {
 function pickWorkspaceFolder(): vscode.WorkspaceFolder {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
-    throw new ConfigError('请先打开一个文件夹，再使用 Remote Diff。');
+    throw new ConfigError(t('Open a folder first to use Remote Diff.'));
   }
 
   const wanted = vscode.workspace.getConfiguration('visualRemoteDiff').get<string>('workspaceFolder', '').trim();
@@ -106,7 +107,7 @@ function pickWorkspaceFolder(): vscode.WorkspaceFolder {
         folder.uri.path.endsWith(`/${wanted}`)
     );
     if (!found) {
-      throw new ConfigError(`未找到工作区文件夹：${wanted}`);
+      throw new ConfigError(t('Workspace folder not found: {0}', wanted));
     }
     return found;
   }
@@ -128,7 +129,10 @@ async function findConfigFile(folder: vscode.WorkspaceFolder, explicitPath: stri
     const expanded = expandHome(explicitPath);
     const resolved = path.isAbsolute(expanded) ? expanded : path.join(folder.uri.fsPath, expanded);
     if (!(await fileExists(resolved))) {
-      throw new ConfigError(`找不到指定的配置文件：${resolved}`, '请检查 visualRemoteDiff.sftpJsonPath 设置。');
+      throw new ConfigError(
+        t('Config file not found: {0}', resolved),
+        t('Check the visualRemoteDiff.sftpJsonPath setting.')
+      );
     }
     return resolved;
   }
@@ -146,30 +150,36 @@ async function readConfigFile(configPath: string, profile: string): Promise<Json
   try {
     text = await fs.promises.readFile(configPath, 'utf8');
   } catch (err) {
-    throw new ConfigError(`无法读取配置文件：${configPath}`, String(err));
+    throw new ConfigError(t('Cannot read config file: {0}', configPath), String(err));
   }
 
   let data: unknown;
   try {
     data = parseJsonc(text);
   } catch (err) {
-    throw new ConfigError(`配置文件不是有效的 JSON：${configPath}`, err instanceof Error ? err.message : String(err));
+    throw new ConfigError(
+      t('Invalid JSON in config file: {0}', configPath),
+      err instanceof Error ? err.message : String(err)
+    );
   }
   if (!isObject(data)) {
-    throw new ConfigError(`配置文件内容必须是一个 JSON 对象：${configPath}`);
+    throw new ConfigError(t('Config file must contain a JSON object: {0}', configPath));
   }
 
   const profiles = data.profiles;
   if (isObject(profiles)) {
     const names = Object.keys(profiles).filter((name) => isObject(profiles[name]));
     if (names.length === 0) {
-      throw new ConfigError(`sftp.json 的 profiles 为空：${configPath}`);
+      throw new ConfigError(t('No profiles found in sftp.json: {0}', configPath));
     }
     const requested = profile.trim();
     let chosen = requested || (typeof data.defaultProfile === 'string' ? data.defaultProfile : '') || names[0];
     if (!names.includes(chosen)) {
       if (requested) {
-        throw new ConfigError(`sftp.json 中不存在 profile「${requested}」`, `可用 profile：${names.join('、')}`);
+        throw new ConfigError(
+          t('Profile "{0}" not found in sftp.json', requested),
+          t('Available profiles: {0}', names.join(', '))
+        );
       }
       chosen = names[0];
     }
@@ -247,15 +257,15 @@ export async function resolveConfig(): Promise<ResolvedConfig> {
   const host = pickString('host', 'connection.host');
   if (!host) {
     throw new ConfigError(
-      configPath ? `sftp.json 缺少 host：${configPath}` : '尚未配置远端连接。',
-      '请在 .vscode/sftp.json 中填写 host、username、remotePath，或在 VS Code 设置中配置 visualRemoteDiff.connection.*。'
+      configPath ? t('Missing host in sftp.json: {0}', configPath) : t('Remote connection is not configured.'),
+      t('Set host, username, and remotePath in .vscode/sftp.json, or configure visualRemoteDiff.connection.* in Settings.')
     );
   }
   const username = pickString('username', 'connection.username');
   if (!username) {
     throw new ConfigError(
-      configPath ? `sftp.json 缺少 username：${configPath}` : '尚未配置远端用户名。',
-      '请在 .vscode/sftp.json 中填写 username，或配置 visualRemoteDiff.connection.username。'
+      configPath ? t('Missing username in sftp.json: {0}', configPath) : t('Remote username is not configured.'),
+      t('Set username in .vscode/sftp.json, or configure visualRemoteDiff.connection.username.')
     );
   }
 
@@ -299,7 +309,7 @@ export async function resolveConfig(): Promise<ResolvedConfig> {
 
   return {
     workspaceFolder: folder,
-    source: configPath ?? 'VS Code 设置（visualRemoteDiff.connection.*）',
+    source: configPath ?? t('VS Code Settings (visualRemoteDiff.connection.*)'),
     connection,
     ignorePatterns,
     concurrency: clampInt(settings.get<number>('concurrency', 6), 1, 32, 6),
@@ -315,7 +325,7 @@ export async function resolveConfig(): Promise<ResolvedConfig> {
 export async function resolveConfigPathForEditing(): Promise<{ path: string; exists: boolean }> {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) {
-    throw new ConfigError('请先打开一个文件夹，再配置 Remote Diff。');
+    throw new ConfigError(t('Open a folder first to configure Remote Diff.'));
   }
   const folder = pickWorkspaceFolder();
   const settings = vscode.workspace.getConfiguration('visualRemoteDiff', folder.uri);

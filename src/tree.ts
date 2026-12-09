@@ -1,5 +1,6 @@
 import { posix } from 'path';
 import * as vscode from 'vscode';
+import { t } from './i18n';
 import { buildTreeModel, emptyTreeModel, type FolderModel, type TreeModel } from './treeModel';
 import type { DiffEntry, DiffStatus } from './types';
 import { formatBytes, formatTimestamp } from './util';
@@ -15,11 +16,11 @@ function iconUri(scheme: string, relPath: string): vscode.Uri {
 export function statusLabel(status: DiffStatus): string {
   switch (status) {
     case 'modified':
-      return '已修改';
+      return t('Modified');
     case 'localOnly':
-      return '仅本地';
+      return t('Local Only');
     case 'remoteOnly':
-      return '仅远端';
+      return t('Remote Only');
   }
 }
 
@@ -64,16 +65,16 @@ export class FolderItem {
     const tooltip = new vscode.MarkdownString();
     const label = this.model.relPath ? `${this.model.relPath}/` : `${this.model.name}/`;
     tooltip.appendMarkdown(`**${label}**\n\n`);
-    tooltip.appendMarkdown(`差异文件：${stats.total}`);
+    tooltip.appendMarkdown(t('Diff files: {0}', stats.total));
     const details: string[] = [];
     if (stats.modified > 0) {
-      details.push(`已修改 ${stats.modified}`);
+      details.push(t('Modified {0}', stats.modified));
     }
     if (stats.localOnly > 0) {
-      details.push(`仅本地 ${stats.localOnly}`);
+      details.push(t('Local Only {0}', stats.localOnly));
     }
     if (stats.remoteOnly > 0) {
-      details.push(`仅远端 ${stats.remoteOnly}`);
+      details.push(t('Remote Only {0}', stats.remoteOnly));
     }
     if (details.length > 0) {
       tooltip.appendMarkdown(`\n\n${details.join(' · ')}`);
@@ -98,12 +99,12 @@ export class FileItem {
     item.resourceUri = iconUri(FILE_ICON_SCHEME, entry.relPath);
     item.command = {
       command: 'visualRemoteDiff.openDiff',
-      title: '打开差异',
+      title: t('Open Diff'),
       arguments: [this],
     };
     item.tooltip = buildFileTooltip(entry);
     item.accessibilityInformation = {
-      label: `${name}，${statusLabel(entry.status)}，${entry.relPath}`,
+      label: `${name}, ${statusLabel(entry.status)}, ${entry.relPath}`,
     };
     return item;
   }
@@ -112,17 +113,18 @@ export class FileItem {
 function buildFileTooltip(entry: DiffEntry): vscode.MarkdownString {
   const tooltip = new vscode.MarkdownString();
   tooltip.appendMarkdown(`**${entry.relPath}**\n\n`);
-  tooltip.appendMarkdown(`状态：${statusLabel(entry.status)}\n\n`);
+  tooltip.appendMarkdown(t('Status: {0}', statusLabel(entry.status)));
+  tooltip.appendMarkdown('\n\n');
   tooltip.appendMarkdown(
     entry.localSize === undefined
-      ? '本地：不存在'
-      : `本地：${formatBytes(entry.localSize)} · ${formatTimestamp(entry.localMtime)}`
+      ? t('Local: Missing')
+      : t('Local: {0} · {1}', formatBytes(entry.localSize), formatTimestamp(entry.localMtime))
   );
   tooltip.appendMarkdown('\n\n');
   tooltip.appendMarkdown(
     entry.remoteSize === undefined
-      ? '远端：不存在'
-      : `远端：${formatBytes(entry.remoteSize)} · ${formatTimestamp(entry.remoteMtime)}`
+      ? t('Remote: Missing')
+      : t('Remote: {0} · {1}', formatBytes(entry.remoteSize), formatTimestamp(entry.remoteMtime))
   );
   return tooltip;
 }
@@ -186,10 +188,10 @@ export class DiffTreeDataProvider
     this.message =
       entries.length === 0
         ? new MessageItem(
-            '没有差异',
+            t('No Differences'),
             summary ?? '',
             'check',
-            summary ? `本地与远端内容一致。\n\n${summary}` : '本地与远端内容一致。',
+            summary ? t('Local and remote match.\n\n{0}', summary) : t('Local and remote match.'),
             'visualRemoteDiff.refresh'
           )
         : undefined;
@@ -238,7 +240,7 @@ export class DiffTreeDataProvider
       }
       const root: FolderModel = {
         kind: 'folder',
-        name: this.projectName || '项目根目录',
+        name: this.projectName || t('Project Root'),
         relPath: '',
         folders: this.model.folders,
         files: this.model.files,

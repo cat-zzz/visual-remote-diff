@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { RemoteContentProvider } from './contentProvider';
 import { RemoteDiffController } from './controller';
+import { t } from './i18n';
 import {
   DiffTreeDataProvider,
   FileItem,
@@ -17,7 +18,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBar.name = 'Remote Diff';
   statusBar.text = '$(cloud) Remote Diff';
-  statusBar.tooltip = '点击刷新远端差异';
+  statusBar.tooltip = t('Click to refresh remote diff');
   statusBar.command = 'visualRemoteDiff.refresh';
   statusBar.show();
 
@@ -109,10 +110,10 @@ export function activate(context: vscode.ExtensionContext): void {
   } else {
     treeProvider.setMessage(
       new MessageItem(
-        '尚未扫描',
-        '点击刷新开始比较本地与远端',
+        t('Not Scanned'),
+        t('Click refresh to compare'),
         'info',
-        'Remote Diff 尚未扫描。点击刷新按钮或此节点开始。',
+        t('Click refresh or this item to start scanning.'),
         'visualRemoteDiff.refresh'
       )
     );

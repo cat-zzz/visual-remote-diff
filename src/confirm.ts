@@ -1,8 +1,10 @@
+import { t } from './i18n';
+
 /** Direction of an overwrite operation; confirmations are tracked separately. */
 export type OverwriteDirection = 'upload' | 'download';
 
 /** Extra button shown next to the overwrite / cancel buttons. */
-export const SKIP_CONFIRM_LABEL = '覆盖且本次不再提示';
+export const SKIP_CONFIRM_LABEL = t("Overwrite & Don't Ask Again");
 
 /** Injected UI call: returns the caption of the clicked button, or undefined when cancelled. */
 export type OverwritePrompt = (

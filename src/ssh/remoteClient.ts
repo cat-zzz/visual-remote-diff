@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { posix } from 'path';
 import { Client, type ConnectConfig, type FileEntryWithStats, type SFTPWrapper, type Stats } from 'ssh2';
 import type { CancellationToken } from 'vscode';
+import { t } from '../i18n';
 import type { ConnectionConfig } from '../types';
 import { throwIfCancelled, type Logger, stripCrBytes, looksBinary } from '../util';
 
@@ -85,7 +86,7 @@ export class RemoteClient {
 
   private async doConnect(): Promise<void> {
     if (this.disposed) {
-      throw new Error('SSH 客户端已关闭');
+      throw new Error(t('SSH client is closed'));
     }
     const cfg = this.config;
     const client = new Client();
@@ -102,7 +103,7 @@ export class RemoteClient {
       hostVerifier: (key: Buffer) => {
         if (!fingerprintLogged) {
           fingerprintLogged = true;
-          this.log.info(`远端主机密钥指纹：${sha256Fingerprint(key)}`);
+          this.log.info(t('Remote host key fingerprint: {0}', sha256Fingerprint(key)));
         }
         if (!cfg.hostFingerprint) {
           return true;
@@ -110,7 +111,7 @@ export class RemoteClient {
         const matches = matchesFingerprint(cfg.hostFingerprint, key);
         if (!matches) {
           this.log.error(
-            `主机密钥指纹不匹配：期望 ${cfg.hostFingerprint}，实际 ${sha256Fingerprint(key)}`
+            t('Host key fingerprint mismatch: expected {0}, got {1}', cfg.hostFingerprint, sha256Fingerprint(key))
           );
         }
         return matches;
@@ -130,7 +131,9 @@ export class RemoteClient {
       try {
         connectConfig.privateKey = await fs.promises.readFile(cfg.privateKeyPath);
       } catch (err) {
-        throw new Error(`无法读取私钥文件 ${cfg.privateKeyPath}：${err instanceof Error ? err.message : String(err)}`);
+        throw new Error(
+          t('Cannot read private key {0}: {1}', cfg.privateKeyPath, err instanceof Error ? err.message : String(err))
+        );
       }
       if (cfg.passphrase) {
         connectConfig.passphrase = cfg.passphrase;
@@ -143,12 +146,12 @@ export class RemoteClient {
       this.root = undefined;
       this.knownDirs.clear();
       if (!this.disposed) {
-        this.log.warn('SSH 连接已关闭');
+        this.log.warn(t('SSH connection closed'));
       }
     });
     client.on('error', (err) => {
       if (!this.disposed) {
-        this.log.error('SSH 连接错误', err);
+        this.log.error(t('SSH connection error'), err);
       }
     });
 
@@ -173,7 +176,7 @@ export class RemoteClient {
         } catch {
           /* ignore */
         }
-        reject(new Error(`SSH 连接失败（${cfg.username}@${cfg.host}:${cfg.port}）：${err.message}`));
+        reject(new Error(t('SSH connection failed ({0}@{1}:{2}): {3}', cfg.username, cfg.host, cfg.port, err.message)));
       };
       client.once('ready', onReady);
       client.once('error', onError);
@@ -189,7 +192,7 @@ export class RemoteClient {
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
       client.sftp((err, session) => {
         if (err) {
-          reject(new Error(`无法打开 SFTP 会话：${err.message}`));
+          reject(new Error(t('Failed to open SFTP session: {0}', err.message)));
         } else {
           resolve(session);
         }
@@ -202,10 +205,10 @@ export class RemoteClient {
       } catch {
         /* ignore */
       }
-      throw new Error('SSH 客户端已关闭');
+      throw new Error(t('SSH client is closed'));
     }
     this.sftp = sftp;
-    this.log.info(`已连接 ${cfg.username}@${cfg.host}:${cfg.port}`);
+    this.log.info(t('Connected to {0}@{1}:{2}', cfg.username, cfg.host, cfg.port));
   }
 
   async ensureConnected(): Promise<SFTPWrapper> {
@@ -219,7 +222,7 @@ export class RemoteClient {
     }
     await this.connecting;
     if (!this.sftp) {
-      throw new Error('SSH 连接未就绪');
+      throw new Error(t('SSH connection not ready'));
     }
     return this.sftp;
   }
@@ -289,7 +292,7 @@ export class RemoteClient {
       });
     } catch (err) {
       // Preserving mtime is a best-effort optimization; uploading already succeeded.
-      this.log.warn(`设置远端文件时间失败 ${remotePath}: ${err instanceof Error ? err.message : String(err)}`);
+      this.log.warn(t('Failed to set remote mtime for {0}: {1}', remotePath, err instanceof Error ? err.message : String(err)));
     }
   }
 
@@ -477,7 +480,7 @@ export class RemoteClient {
 
 function withTimeout<T>(promise: Promise<T>, ms: number, description: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${description} 超时（${ms / 1000}s）`)), ms);
+    const timer = setTimeout(() => reject(new Error(t('{0} timed out ({1}s)', description, ms / 1000))), ms);
     promise.then(
       (value) => {
         clearTimeout(timer);

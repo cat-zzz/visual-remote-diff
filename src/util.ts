@@ -1,8 +1,9 @@
 import * as fs from 'fs';
 import type * as vscode from 'vscode';
+import { t } from './i18n';
 
 export class CancelledError extends Error {
-  constructor(message = '操作已取消') {
+  constructor(message = t('Operation cancelled')) {
     super(message);
     this.name = 'CancelledError';
   }

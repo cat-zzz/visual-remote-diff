@@ -4,6 +4,7 @@ import * as vscode from 'vscode';
 import { ConfigError, resolveConfig, resolveConfigPathForEditing, sftpJsonTemplate } from './config';
 import { OverwriteConfirmation, type OverwriteDirection } from './confirm';
 import { RemoteContentProvider } from './contentProvider';
+import { t } from './i18n';
 import { RemoteDiffScanner } from './scanner';
 import { RemoteClient } from './ssh/remoteClient';
 import { entriesUnderFolder } from './treeModel';
@@ -29,8 +30,6 @@ import {
 
 const LARGE_REMOTE_FILE = 50 * 1024 * 1024;
 const REMOTE_TEXT_CACHE_BYTES = 64 * 1024 * 1024;
-const UPLOAD_ACTION = '上传本地覆盖远端';
-const DOWNLOAD_ACTION = '下载远端覆盖本地';
 
 /**
  * Owns the remote session, the scan lifecycle and the tree/editor commands.
@@ -56,7 +55,7 @@ export class RemoteDiffController implements vscode.Disposable {
     private readonly statusBar: vscode.StatusBarItem,
     private readonly logger: Logger
   ) {
-    this.treeView.description = '远端视角';
+    this.treeView.description = t('Remote View');
   }
 
   get isDisposed(): boolean {
@@ -78,8 +77,8 @@ export class RemoteDiffController implements vscode.Disposable {
     const source = new vscode.CancellationTokenSource();
     this.scanSource = source;
 
-    this.setStatus('$(sync~spin) Remote Diff', '正在扫描远端差异…');
-    this.treeView.message = '正在扫描本地与远端…';
+    this.setStatus('$(sync~spin) Remote Diff', t('Scanning remote diff…'));
+    this.treeView.message = t('Scanning local and remote…');
 
     try {
       const config = await resolveConfig();
@@ -92,7 +91,7 @@ export class RemoteDiffController implements vscode.Disposable {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: 'Remote Diff：比较本地与远端',
+          title: t('Remote Diff: Comparing local and remote'),
           cancellable: true,
         },
         async (progress, progressToken) => {
@@ -122,20 +121,20 @@ export class RemoteDiffController implements vscode.Disposable {
         return;
       }
       if (isCancelledError(err) || source.token.isCancellationRequested) {
-        this.logger.info('扫描已取消');
+        this.logger.info(t('Scan cancelled'));
         this.treeView.message = undefined;
         if (this.entries.length === 0) {
           this.tree.setMessage(
             new MessageItem(
-              '扫描已取消',
-              '点击刷新重新扫描',
+              t('Scan Cancelled'),
+              t('Click refresh to scan again'),
               'circle-slash',
-              '本次扫描已被取消。',
+              t('This scan was cancelled.'),
               'visualRemoteDiff.refresh'
             )
           );
         }
-        this.setStatus('$(circle-slash) Remote Diff', '扫描已取消，点击刷新');
+        this.setStatus('$(circle-slash) Remote Diff', t('Scan cancelled. Click to refresh.'));
         return;
       }
       this.handleScanError(err, interactive);
@@ -168,17 +167,25 @@ export class RemoteDiffController implements vscode.Disposable {
     this.remoteRoot = result.remoteRoot;
     this.remoteTextCache.clear();
     this.lastSummary = [
-      `本地 ${result.localFiles} 个文件`,
-      `远端 ${result.remoteFiles} 个文件`,
-      `内容比对 ${result.contentChecks} 次`,
-      `用时 ${(result.durationMs / 1000).toFixed(1)}s`,
+      t('Local: {0} files', result.localFiles),
+      t('Remote: {0} files', result.remoteFiles),
+      t('Hashed: {0}', result.contentChecks),
+      t('Time: {0}s', (result.durationMs / 1000).toFixed(1)),
     ].join(' · ');
     this.tree.setProjectName(this.config?.workspaceFolder.name ?? '');
     this.tree.setResult(result.entries, this.lastSummary);
     this.treeView.message = undefined;
     this.updateStatusForEntries();
     this.logger.info(
-      `扫描完成：${result.entries.length} 个差异（本地 ${result.localFiles}，远端 ${result.remoteFiles}，比对 ${result.contentChecks} 个文件，耗时 ${result.durationMs}ms，远端根目录 ${result.remoteRoot}）`
+      t(
+        'Scan complete: {0} diffs (local {1}, remote {2}, hashed {3}, {4}ms, remote root {5})',
+        result.entries.length,
+        result.localFiles,
+        result.remoteFiles,
+        result.contentChecks,
+        result.durationMs,
+        result.remoteRoot
+      )
     );
   }
 
@@ -186,11 +193,11 @@ export class RemoteDiffController implements vscode.Disposable {
     const message = errorMessage(err);
     const isConfig = err instanceof ConfigError;
     const hint = err instanceof ConfigError ? err.hint : undefined;
-    this.logger.error('扫描失败', err);
+    this.logger.error(t('Scan failed'), err);
     this.treeView.message = undefined;
     this.tree.setMessage(
       new MessageItem(
-        isConfig ? '尚未完成远端配置' : '扫描远端失败',
+        isConfig ? t('Remote Not Configured') : t('Remote Scan Failed'),
         message,
         isConfig ? 'plug' : 'error',
         hint ? `${message}\n\n${hint}` : message,
@@ -201,11 +208,13 @@ export class RemoteDiffController implements vscode.Disposable {
     if (!interactive) {
       return;
     }
-    const action = isConfig ? '打开配置' : '显示日志';
-    void vscode.window.showErrorMessage(`Remote Diff：${message}`, action).then((choice) => {
-      if (choice === '打开配置') {
+    const openConfigLabel = t('Open Config');
+    const showLogLabel = t('Show Log');
+    const action = isConfig ? openConfigLabel : showLogLabel;
+    void vscode.window.showErrorMessage(t('Remote Diff: {0}', message), action).then((choice) => {
+      if (choice === openConfigLabel) {
         void this.openConfig();
-      } else if (choice === '显示日志') {
+      } else if (choice === showLogLabel) {
         this.logger.show();
       }
     });
@@ -222,28 +231,35 @@ export class RemoteDiffController implements vscode.Disposable {
   private updateStatusForEntries(): void {
     const count = this.entries.length;
     if (count === 0) {
-      this.setStatus('$(check) Remote Diff', `本地与远端一致。\n${this.lastSummary}`);
+      this.setStatus('$(check) Remote Diff', t('Local and remote match.\n{0}', this.lastSummary));
     } else {
       const modified = this.entries.filter((entry) => entry.status === 'modified').length;
       const localOnly = this.entries.filter((entry) => entry.status === 'localOnly').length;
       const remoteOnly = this.entries.filter((entry) => entry.status === 'remoteOnly').length;
       this.setStatus(
         `$(diff) Remote Diff: ${count}`,
-        `${count} 个差异文件（已修改 ${modified}，仅本地 ${localOnly}，仅远端 ${remoteOnly}）\n${this.lastSummary}`
+        t(
+          '{0} diffs (modified {1}, local-only {2}, remote-only {3})\n{4}',
+          count,
+          modified,
+          localOnly,
+          remoteOnly,
+          this.lastSummary
+        )
       );
     }
   }
 
   private requireConfig(): ResolvedConfig {
     if (!this.config) {
-      throw new ConfigError('尚未完成扫描，请先刷新差异。');
+      throw new ConfigError(t('No scan results yet. Refresh first.'));
     }
     return this.config;
   }
 
   private requireClient(): RemoteClient {
     if (!this.client) {
-      throw new ConfigError('尚未连接远端，请先刷新差异。');
+      throw new ConfigError(t('Not connected to remote. Refresh first.'));
     }
     return this.client;
   }
@@ -273,8 +289,8 @@ export class RemoteDiffController implements vscode.Disposable {
       this.storeRemoteText(relPath, text);
       return text;
     } catch (err) {
-      this.logger.error(`读取远端文件失败：${relPath}`, err);
-      throw new Error(`无法读取远端文件 ${relPath}：${errorMessage(err)}`);
+      this.logger.error(t('Failed to read remote file: {0}', relPath), err);
+      throw new Error(t('Cannot read remote file {0}: {1}', relPath, errorMessage(err)));
     }
   }
 
@@ -332,43 +348,46 @@ export class RemoteDiffController implements vscode.Disposable {
       const remoteUri = needsRemote
         ? RemoteContentProvider.remoteUri(entry.relPath)
         : RemoteContentProvider.emptyUri(entry.relPath);
-      const title = `${entry.relPath}（${statusLabel(entry.status)}）— 远端 ↔ 本地`;
+      const title = t('{0} ({1}) — Remote ↔ Local', entry.relPath, statusLabel(entry.status));
       await vscode.commands.executeCommand('vscode.diff', remoteUri, localUri, title, {
         preview: true,
       });
     } catch (err) {
-      this.reportActionError('打开差异失败', err);
+      this.reportActionError(t('Failed to open diff'), err);
     }
   }
 
   private async offerLargeRemoteFile(item: FileItem): Promise<void> {
     const entry = item.entry;
-    const actions = entry.status === 'localOnly' ? [] : [DOWNLOAD_ACTION];
+    const downloadAction = t('Download to Local');
+    const actions = entry.status === 'localOnly' ? [] : [downloadAction];
     const choice = await vscode.window.showWarningMessage(
-      `「${entry.relPath}」的远端文件较大（${formatBytes(entry.remoteSize)}），无法读取到编辑器中比较。`,
+      t('"{0}" is too large on remote ({1}) to open in the editor.', entry.relPath, formatBytes(entry.remoteSize)),
       ...actions
     );
-    if (choice === DOWNLOAD_ACTION) {
+    if (choice === downloadAction) {
       await this.download(item);
     }
   }
 
   private async offerBinaryActions(item: FileItem): Promise<void> {
     const entry = item.entry;
+    const uploadAction = t('Upload to Remote');
+    const downloadAction = t('Download to Local');
     const actions: string[] = [];
     if (entry.status !== 'remoteOnly') {
-      actions.push(UPLOAD_ACTION);
+      actions.push(uploadAction);
     }
     if (entry.status !== 'localOnly') {
-      actions.push(DOWNLOAD_ACTION);
+      actions.push(downloadAction);
     }
     const choice = await vscode.window.showWarningMessage(
-      `「${entry.relPath}」看起来是二进制文件，无法以文本方式对比。`,
+      t('"{0}" appears to be binary and cannot be diffed as text.', entry.relPath),
       ...actions
     );
-    if (choice === UPLOAD_ACTION) {
+    if (choice === uploadAction) {
       await this.upload(item);
-    } else if (choice === DOWNLOAD_ACTION) {
+    } else if (choice === downloadAction) {
       await this.download(item);
     }
   }
@@ -382,7 +401,7 @@ export class RemoteDiffController implements vscode.Disposable {
     try {
       const config = this.requireConfig();
       if (entry.status === 'remoteOnly') {
-        void vscode.window.showInformationMessage('本地不存在该文件，无法上传。请改用“下载远端覆盖本地”。');
+        void vscode.window.showInformationMessage(t('File does not exist locally. Use "Download to Local" instead.'));
         return;
       }
       const localAbsolute = this.localPath(config, entry.relPath);
@@ -390,8 +409,8 @@ export class RemoteDiffController implements vscode.Disposable {
       const remoteAbsolute = joinRemote(root, entry.relPath);
       const confirmed = await this.confirmOverwrite(
         'upload',
-        `用本地文件覆盖远端文件？\n\n${entry.relPath}\n→ ${remoteAbsolute}`,
-        '覆盖远端'
+        t('Overwrite remote file with local?\n\n{0}\n→ {1}', entry.relPath, remoteAbsolute),
+        t('Overwrite Remote')
       );
       if (!confirmed) {
         return;
@@ -401,7 +420,7 @@ export class RemoteDiffController implements vscode.Disposable {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `Remote Diff：上传 ${entry.relPath}`,
+          title: t('Remote Diff: Uploading {0}', entry.relPath),
           cancellable: false,
         },
         async () => {
@@ -413,10 +432,10 @@ export class RemoteDiffController implements vscode.Disposable {
       this.remoteTextCache.delete(entry.relPath);
       this.invalidateRemoteDocument?.(entry.relPath);
       this.removeEntry(entry.relPath);
-      this.logger.info(`已上传 ${entry.relPath} → ${remoteAbsolute}`);
-      void vscode.window.setStatusBarMessage(`已上传：${entry.relPath}`, 3000);
+      this.logger.info(t('Uploaded {0} → {1}', entry.relPath, remoteAbsolute));
+      void vscode.window.setStatusBarMessage(t('Uploaded: {0}', entry.relPath), 3000);
     } catch (err) {
-      this.reportActionError('上传失败', err);
+      this.reportActionError(t('Upload failed'), err);
     }
   }
 
@@ -429,7 +448,7 @@ export class RemoteDiffController implements vscode.Disposable {
     try {
       const config = this.requireConfig();
       if (entry.status === 'localOnly') {
-        void vscode.window.showInformationMessage('远端不存在该文件，无法下载。请改用“上传本地覆盖远端”。');
+        void vscode.window.showInformationMessage(t('File does not exist on remote. Use "Upload to Remote" instead.'));
         return;
       }
       const localAbsolute = this.localPath(config, entry.relPath);
@@ -437,8 +456,8 @@ export class RemoteDiffController implements vscode.Disposable {
       const remoteAbsolute = joinRemote(root, entry.relPath);
       const confirmed = await this.confirmOverwrite(
         'download',
-        `用远端文件覆盖本地文件？\n\n${remoteAbsolute}\n→ ${entry.relPath}`,
-        '覆盖本地'
+        t('Overwrite local file with remote?\n\n{0}\n→ {1}', remoteAbsolute, entry.relPath),
+        t('Overwrite Local')
       );
       if (!confirmed) {
         return;
@@ -447,7 +466,7 @@ export class RemoteDiffController implements vscode.Disposable {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `Remote Diff：下载 ${entry.relPath}`,
+          title: t('Remote Diff: Downloading {0}', entry.relPath),
           cancellable: true,
         },
         async (progress, token) => {
@@ -457,7 +476,7 @@ export class RemoteDiffController implements vscode.Disposable {
             cancelled = true;
             return;
           }
-          progress.report({ message: '正在写入本地文件…' });
+          progress.report({ message: t('Writing local file…') });
           await fs.promises.mkdir(path.dirname(localAbsolute), { recursive: true });
           await fs.promises.writeFile(localAbsolute, buffer);
           if (entry.remoteMtime !== undefined) {
@@ -470,24 +489,24 @@ export class RemoteDiffController implements vscode.Disposable {
         }
       );
       if (cancelled) {
-        this.logger.info(`下载已取消：${entry.relPath}`);
+        this.logger.info(t('Download cancelled: {0}', entry.relPath));
         return;
       }
       this.remoteTextCache.delete(entry.relPath);
       this.removeEntry(entry.relPath);
-      this.logger.info(`已下载 ${remoteAbsolute} → ${entry.relPath}`);
-      void vscode.window.setStatusBarMessage(`已下载：${entry.relPath}`, 3000);
+      this.logger.info(t('Downloaded {0} → {1}', remoteAbsolute, entry.relPath));
+      void vscode.window.setStatusBarMessage(t('Downloaded: {0}', entry.relPath), 3000);
     } catch (err) {
       if (isCancelledError(err)) {
-        this.logger.info('下载已取消');
+        this.logger.info(t('Download cancelled'));
         return;
       }
-      this.reportActionError('下载失败', err);
+      this.reportActionError(t('Download failed'), err);
     }
   }
 
   /**
-   * Asks for overwrite confirmation unless the user chose "覆盖且本次不再提示".
+   * Asks for overwrite confirmation unless the user chose `SKIP_CONFIRM_LABEL`.
    * The suppression is per direction and stored on this controller instance, so
    * it only lasts for the current VS Code window; new windows prompt again.
    */
@@ -507,11 +526,18 @@ export class RemoteDiffController implements vscode.Disposable {
         )
     );
     const isSuppressed = this.overwriteConfirmation.suppressedFor(direction);
-    const action = direction === 'upload' ? '上传' : '下载';
     if (!wasSuppressed && isSuppressed) {
-      this.logger.info(`本窗口内不再提示${action}覆盖确认。`);
+      this.logger.info(
+        direction === 'upload'
+          ? t('Upload confirmation suppressed for this window.')
+          : t('Download confirmation suppressed for this window.')
+      );
     } else if (wasSuppressed) {
-      this.logger.info(`本窗口已跳过${action}覆盖确认。`);
+      this.logger.info(
+        direction === 'upload'
+          ? t('Skipped upload confirmation in this window.')
+          : t('Skipped download confirmation in this window.')
+      );
     }
     return confirmed;
   }
@@ -527,7 +553,7 @@ export class RemoteDiffController implements vscode.Disposable {
       (entry) => entry.status !== 'remoteOnly'
     );
     if (candidates.length === 0) {
-      void vscode.window.showInformationMessage(`「${label}」中没有可上传的本地文件。`);
+      void vscode.window.showInformationMessage(t('No local files to upload in "{0}".', label));
       return;
     }
     try {
@@ -535,8 +561,12 @@ export class RemoteDiffController implements vscode.Disposable {
       const root = await this.ensureRemoteRoot();
       const confirmed = await this.confirmOverwrite(
         'upload',
-        '用本地文件覆盖远端？' + '\n\n' + `${label} 及其子目录中的 ${candidates.length} 个差异文件将被上传。`,
-        '覆盖远端'
+        t(
+          'Overwrite remote files with local?\n\n{0} differing files under {1} will be uploaded.',
+          candidates.length,
+          label
+        ),
+        t('Overwrite Remote')
       );
       if (!confirmed) {
         return;
@@ -548,7 +578,7 @@ export class RemoteDiffController implements vscode.Disposable {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `Remote Diff：上传 ${label}`,
+          title: t('Remote Diff: Uploading {0}', label),
           cancellable: true,
         },
         async (progress, token) => {
@@ -580,7 +610,7 @@ export class RemoteDiffController implements vscode.Disposable {
                   if (isCancelledError(err)) {
                     throw err;
                   }
-                  failures.push(`${entry.relPath}：${errorMessage(err)}`);
+                  failures.push(`${entry.relPath}: ${errorMessage(err)}`);
                 }
               },
               token
@@ -594,17 +624,17 @@ export class RemoteDiffController implements vscode.Disposable {
           }
         }
       );
-      this.logger.info(`目录上传：${label}，成功 ${uploaded}/${candidates.length}`);
+      this.logger.info(t('Folder upload: {0}, {1}/{2} succeeded', label, uploaded, candidates.length));
       void vscode.window.setStatusBarMessage(
-        `${cancelled ? '上传已取消' : '上传完成'}：${uploaded} 个文件`,
+        cancelled ? t('Upload cancelled: {0} files', uploaded) : t('Upload complete: {0} files', uploaded),
         4000
       );
       if (failures.length > 0) {
-        this.reportFolderFailures('上传', failures);
+        this.reportFolderFailures('upload', failures);
       }
       this.removeEntries(uploadedPaths);
     } catch (err) {
-      this.reportActionError('上传目录失败', err);
+      this.reportActionError(t('Folder upload failed'), err);
     }
   }
 
@@ -615,7 +645,7 @@ export class RemoteDiffController implements vscode.Disposable {
       (entry) => entry.status !== 'localOnly'
     );
     if (candidates.length === 0) {
-      void vscode.window.showInformationMessage(`「${label}」中没有可下载的远端文件。`);
+      void vscode.window.showInformationMessage(t('No remote files to download in "{0}".', label));
       return;
     }
     try {
@@ -623,8 +653,12 @@ export class RemoteDiffController implements vscode.Disposable {
       const root = await this.ensureRemoteRoot();
       const confirmed = await this.confirmOverwrite(
         'download',
-        '用远端文件覆盖本地？' + '\n\n' + `${label} 及其子目录中的 ${candidates.length} 个差异文件将被下载。`,
-        '覆盖本地'
+        t(
+          'Overwrite local files with remote?\n\n{0} differing files under {1} will be downloaded.',
+          candidates.length,
+          label
+        ),
+        t('Overwrite Local')
       );
       if (!confirmed) {
         return;
@@ -636,7 +670,7 @@ export class RemoteDiffController implements vscode.Disposable {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `Remote Diff：下载 ${label}`,
+          title: t('Remote Diff: Downloading {0}', label),
           cancellable: true,
         },
         async (progress, token) => {
@@ -673,7 +707,7 @@ export class RemoteDiffController implements vscode.Disposable {
                   if (isCancelledError(err)) {
                     throw err;
                   }
-                  failures.push(`${entry.relPath}：${errorMessage(err)}`);
+                  failures.push(`${entry.relPath}: ${errorMessage(err)}`);
                 }
               },
               token
@@ -687,34 +721,41 @@ export class RemoteDiffController implements vscode.Disposable {
           }
         }
       );
-      this.logger.info(`目录下载：${label}，成功 ${downloaded}/${candidates.length}`);
+      this.logger.info(t('Folder download: {0}, {1}/{2} succeeded', label, downloaded, candidates.length));
       void vscode.window.setStatusBarMessage(
-        `${cancelled ? '下载已取消' : '下载完成'}：${downloaded} 个文件`,
+        cancelled ? t('Download cancelled: {0} files', downloaded) : t('Download complete: {0} files', downloaded),
         4000
       );
       if (failures.length > 0) {
-        this.reportFolderFailures('下载', failures);
+        this.reportFolderFailures('download', failures);
       }
       this.removeEntries(downloadedPaths);
     } catch (err) {
-      this.reportActionError('下载目录失败', err);
+      this.reportActionError(t('Folder download failed'), err);
     }
   }
 
-  private reportFolderFailures(action: string, failures: readonly string[]): void {
+  private reportFolderFailures(direction: OverwriteDirection, failures: readonly string[]): void {
     const sample = failures
       .slice(0, 5)
       .map((item) => `· ${item}`)
       .join('\n');
-    const more = failures.length > 5 ? `\n…另有 ${failures.length - 5} 个文件失败` : '';
-    this.logger.warn(`${action}目录时有 ${failures.length} 个文件失败：` + '\n' + failures.join('\n'));
+    const more = failures.length > 5 ? `\n${t('…and {0} more failed', failures.length - 5)}` : '';
+    const joined = failures.join('\n');
+    this.logger.warn(
+      direction === 'upload'
+        ? t('Folder upload failed for {0} files:\n{1}', failures.length, joined)
+        : t('Folder download failed for {0} files:\n{1}', failures.length, joined)
+    );
+    const summary =
+      direction === 'upload'
+        ? t('Remote Diff: {0} files failed to upload.\n{1}{2}', failures.length, sample, more)
+        : t('Remote Diff: {0} files failed to download.\n{1}{2}', failures.length, sample, more);
+    const showLogLabel = t('Show Log');
     void vscode.window
-      .showWarningMessage(
-        `Remote Diff：${action}目录时有 ${failures.length} 个文件失败。` + '\n' + sample + more,
-        '显示日志'
-      )
+      .showWarningMessage(summary, showLogLabel)
       .then((choice) => {
-        if (choice === '显示日志') {
+        if (choice === showLogLabel) {
           this.logger.show();
         }
       });
@@ -723,15 +764,15 @@ export class RemoteDiffController implements vscode.Disposable {
   async copyRemotePath(item: FileItem): Promise<void> {
     try {
       if (item.entry.status === 'localOnly') {
-        void vscode.window.showInformationMessage('该文件只存在于本地，没有远端路径。');
+        void vscode.window.showInformationMessage(t('This file exists locally only and has no remote path.'));
         return;
       }
       const root = await this.ensureRemoteRoot();
       const remotePath = joinRemote(root, item.entry.relPath);
       await vscode.env.clipboard.writeText(remotePath);
-      void vscode.window.setStatusBarMessage(`已复制远端路径：${remotePath}`, 3000);
+      void vscode.window.setStatusBarMessage(t('Copied remote path: {0}', remotePath), 3000);
     } catch (err) {
-      this.reportActionError('复制远端路径失败', err);
+      this.reportActionError(t('Failed to copy remote path'), err);
     }
   }
 
@@ -739,27 +780,29 @@ export class RemoteDiffController implements vscode.Disposable {
     try {
       const config = this.requireConfig();
       if (item.entry.status === 'remoteOnly') {
-        void vscode.window.showInformationMessage('本地不存在该文件。请先下载远端文件。');
+        void vscode.window.showInformationMessage(t('File does not exist locally. Download it first.'));
         return;
       }
       const uri = vscode.Uri.file(this.localPath(config, item.entry.relPath));
       await vscode.window.showTextDocument(uri, { preview: true });
     } catch (err) {
-      this.reportActionError('打开本地文件失败', err);
+      this.reportActionError(t('Failed to open local file'), err);
     }
   }
 
   async openConfig(): Promise<void> {
     try {
       if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
+        const openFolderLabel = t('Open Folder');
+        const openSettingsLabel = t('Open Settings');
         const choice = await vscode.window.showWarningMessage(
-          'Remote Diff 需要先打开一个项目文件夹，才能创建 .vscode/sftp.json。',
-          '打开文件夹',
-          '打开设置'
+          t('Open a folder first to create .vscode/sftp.json.'),
+          openFolderLabel,
+          openSettingsLabel
         );
-        if (choice === '打开文件夹') {
+        if (choice === openFolderLabel) {
           await vscode.commands.executeCommand('vscode.openFolder');
-        } else if (choice === '打开设置') {
+        } else if (choice === openSettingsLabel) {
           await vscode.commands.executeCommand(
             'workbench.action.openSettings',
             'visualRemoteDiff.connection'
@@ -777,11 +820,11 @@ export class RemoteDiffController implements vscode.Disposable {
       await vscode.window.showTextDocument(document, { preview: false });
       if (!target.exists) {
         void vscode.window.showInformationMessage(
-          '已创建 sftp.json 模板。填写 host、username、remotePath 等字段后，点击“刷新差异”。'
+          t('Created sftp.json template. Fill in host, username, and remotePath, then click Refresh.')
         );
       }
     } catch (err) {
-      this.reportActionError('打开配置失败', err);
+      this.reportActionError(t('Failed to open config'), err);
     }
   }
 
@@ -802,17 +845,17 @@ export class RemoteDiffController implements vscode.Disposable {
     if (this.entries.length === 0) {
       this.tree.setMessage(
         new MessageItem(
-          '配置已变更',
-          '请刷新差异',
+          t('Config Changed'),
+          t('Please refresh'),
           'refresh',
-          'Remote Diff 配置已变更，点击刷新重新扫描。',
+          t('Remote Diff config changed. Click to refresh.'),
           'visualRemoteDiff.refresh'
         )
       );
     }
-    this.setStatus('$(refresh) Remote Diff', '配置已变更，请刷新差异');
+    this.setStatus('$(refresh) Remote Diff', t('Config changed. Please refresh.'));
     if (this.entries.length > 0) {
-      this.treeView.message = '配置已变更，请刷新差异';
+      this.treeView.message = t('Config changed. Please refresh.');
     }
   }
 
@@ -832,10 +875,11 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   private reportActionError(prefix: string, err: unknown): void {
-    const message = `${prefix}：${errorMessage(err)}`;
+    const message = `${prefix}: ${errorMessage(err)}`;
     this.logger.error(prefix, err);
-    void vscode.window.showErrorMessage(`Remote Diff：${message}`, '显示日志').then((choice) => {
-      if (choice === '显示日志') {
+    const showLogLabel = t('Show Log');
+    void vscode.window.showErrorMessage(t('Remote Diff: {0}', message), showLogLabel).then((choice) => {
+      if (choice === showLogLabel) {
         this.logger.show();
       }
     });

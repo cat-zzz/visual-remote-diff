@@ -1,7 +1,7 @@
 {
   "name": "visual-remote-diff",
   "displayName": "Visual Remote Diff",
-  "description": "对比本地工作区与远端 SSH/SFTP 目录的源码差异，以目录树展示并在原生 Diff 编辑器中查看。",
+  "description": "%extension.description%",
   "version": "0.1.0",
   "publisher": "local",
   "license": "MIT",
@@ -25,6 +25,7 @@
     "compare"
   ],
   "main": "./build/extension.js",
+  "l10n": "./l10n",
   "activationEvents": [
     "onView:visualRemoteDiff.view",
     "onCommand:visualRemoteDiff.refresh",
@@ -44,70 +45,70 @@
       "visualRemoteDiff": [
         {
           "id": "visualRemoteDiff.view",
-          "name": "远端差异",
+          "name": "%view.name%",
           "icon": "media/diff.svg",
-          "contextualTitle": "远端差异"
+          "contextualTitle": "%view.name%"
         }
       ]
     },
     "viewsWelcome": [
       {
         "view": "visualRemoteDiff.view",
-        "contents": "尚未连接到远端。\n\n在 `.vscode/sftp.json` 中配置连接信息，或使用扩展设置中的 `visualRemoteDiff.connection.*`。\n\n[打开 / 创建配置](command:visualRemoteDiff.openConfig)\n[刷新差异](command:visualRemoteDiff.refresh)"
+        "contents": "%view.welcome%"
       }
     ],
     "commands": [
       {
         "command": "visualRemoteDiff.refresh",
-        "title": "刷新差异",
+        "title": "%command.refresh.title%",
         "category": "Remote Diff",
         "icon": "$(refresh)"
       },
       {
         "command": "visualRemoteDiff.openConfig",
-        "title": "打开连接配置",
+        "title": "%command.openConfig.title%",
         "category": "Remote Diff",
         "icon": "$(gear)"
       },
       {
         "command": "visualRemoteDiff.openDiff",
-        "title": "打开差异",
+        "title": "%command.openDiff.title%",
         "category": "Remote Diff",
         "icon": "$(diff)"
       },
       {
         "command": "visualRemoteDiff.upload",
-        "title": "上传本地文件覆盖远端",
+        "title": "%command.upload.title%",
         "category": "Remote Diff",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "visualRemoteDiff.download",
-        "title": "下载远端文件覆盖本地",
+        "title": "%command.download.title%",
         "category": "Remote Diff",
         "icon": "$(cloud-download)"
       },
       {
         "command": "visualRemoteDiff.copyRemotePath",
-        "title": "复制远端路径",
+        "title": "%command.copyRemotePath.title%",
         "category": "Remote Diff",
         "icon": "$(copy)"
       },
       {
         "command": "visualRemoteDiff.openLocalFile",
-        "title": "打开本地文件",
+        "title": "%command.openLocalFile.title%",
         "category": "Remote Diff",
         "icon": "$(go-to-file)"
       },
       {
         "command": "visualRemoteDiff.showOutput",
-        "title": "显示日志",
+        "title": "%command.showOutput.title%",
         "category": "Remote Diff",
         "icon": "$(output)"
       },
       {
         "command": "visualRemoteDiff.cancel",
-        "title": "取消扫描",
+        "title": "%command.cancel.title%",
         "category": "Remote Diff"
       }
     ],
@@ -186,73 +187,73 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "自定义 `sftp.json` 路径（相对工作区根目录或绝对路径）。留空时依次查找 `.vscode/sftp.json`、`sftp.json`、`.sftp.json`。"
+          "markdownDescription": "%config.sftpJsonPath.description%"
         },
         "visualRemoteDiff.profile": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "当 `sftp.json` 使用 `profiles` 多配置时，指定要使用的 profile 名称。留空时使用 `defaultProfile` 或第一个 profile。"
+          "markdownDescription": "%config.profile.description%"
         },
         "visualRemoteDiff.workspaceFolder": {
           "type": "string",
           "default": "",
           "scope": "window",
-          "markdownDescription": "多根工作区中用于比对的文件夹名称或路径。留空时自动选择包含 `sftp.json` 的文件夹，否则使用第一个文件夹。"
+          "markdownDescription": "%config.workspaceFolder.description%"
         },
         "visualRemoteDiff.connection.host": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 主机名或 IP。"
+          "markdownDescription": "%config.connection.host.description%"
         },
         "visualRemoteDiff.connection.port": {
           "type": "number",
           "default": 22,
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 端口。"
+          "markdownDescription": "%config.connection.port.description%"
         },
         "visualRemoteDiff.connection.username": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 用户名。"
+          "markdownDescription": "%config.connection.username.description%"
         },
         "visualRemoteDiff.connection.password": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH 密码。注意：VS Code 设置以明文保存，推荐使用私钥或 SSH Agent。"
+          "markdownDescription": "%config.connection.password.description%"
         },
         "visualRemoteDiff.connection.privateKeyPath": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** 私钥路径，支持 `~` 与工作区相对路径。"
+          "markdownDescription": "%config.connection.privateKeyPath.description%"
         },
         "visualRemoteDiff.connection.passphrase": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** 私钥口令（如私钥已加密）。"
+          "markdownDescription": "%config.connection.passphrase.description%"
         },
         "visualRemoteDiff.connection.remotePath": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** 远端根目录。留空表示登录用户的主目录，支持 `~/`。"
+          "markdownDescription": "%config.connection.remotePath.description%"
         },
         "visualRemoteDiff.connection.agent": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "**仅当未找到 `sftp.json` 时使用。** SSH Agent socket 路径。留空时在类 Unix 系统上自动使用 `SSH_AUTH_SOCK`。"
+          "markdownDescription": "%config.connection.agent.description%"
         },
         "visualRemoteDiff.hostFingerprint": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "可选的期望主机密钥指纹，格式如 `SHA256:xxxx`。留空时接受任意主机密钥（连接信息会写入日志）。"
+          "markdownDescription": "%config.hostFingerprint.description%"
         },
         "visualRemoteDiff.ignore": {
           "type": "array",
@@ -261,13 +262,13 @@
           },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "附加忽略规则（glob）。例如 `**/*.log`、`dist/`、`!install`（`!` 用于取消前面的忽略）。"
+          "markdownDescription": "%config.ignore.description%"
         },
         "visualRemoteDiff.useDefaultIgnores": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "忽略常见目录：.git、build、debug、install、third_party、.idea、.vscode、.claude、.codex、node_modules 等。"
+          "description": "%config.useDefaultIgnores.description%"
         },
         "visualRemoteDiff.concurrency": {
           "type": "number",
@@ -275,7 +276,7 @@
           "minimum": 1,
           "maximum": 32,
           "scope": "resource",
-          "description": "远端目录扫描的并发数。"
+          "description": "%config.concurrency.description%"
         },
         "visualRemoteDiff.compareConcurrency": {
           "type": "number",
@@ -283,45 +284,45 @@
           "minimum": 1,
           "maximum": 32,
           "scope": "resource",
-          "description": "文件内容比对的并发数。"
+          "description": "%config.compareConcurrency.description%"
         },
         "visualRemoteDiff.ignoreLineEndings": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "比对时忽略换行符差异（CRLF 与 LF 视为相同）。"
+          "description": "%config.ignoreLineEndings.description%"
         },
         "visualRemoteDiff.fastFilter": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "使用文件大小与修改时间做快速过滤：大小相同且 mtime 接近时跳过内容哈希。"
+          "description": "%config.fastFilter.description%"
         },
         "visualRemoteDiff.maxCompareFileSizeMB": {
           "type": "number",
           "default": 16,
           "minimum": 0,
           "scope": "resource",
-          "description": "超过该大小的文件只按大小 / mtime 判断，不读取内容哈希。0 表示不限制。"
+          "description": "%config.maxCompareFileSizeMB.description%"
         },
         "visualRemoteDiff.connectTimeoutMs": {
           "type": "number",
           "default": 15000,
           "minimum": 1000,
           "scope": "resource",
-          "description": "SSH 连接超时（毫秒）。"
+          "description": "%config.connectTimeoutMs.description%"
         },
         "visualRemoteDiff.followDirectorySymlinks": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
-          "description": "是否跟随指向目录的符号链接进行扫描（可能产生循环，慎用）。"
+          "description": "%config.followDirectorySymlinks.description%"
         },
         "visualRemoteDiff.autoRefresh": {
           "type": "boolean",
           "default": true,
           "scope": "window",
-          "description": "扩展激活后自动执行一次差异扫描。"
+          "description": "%config.autoRefresh.description%"
         }
       }
     }
