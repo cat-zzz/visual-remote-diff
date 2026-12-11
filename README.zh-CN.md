@@ -6,7 +6,7 @@
 
 只展示存在差异的文件并保留完整文件夹层级，点击即可在原生 Diff 编辑器中查看「左侧远端 ↔ 右侧本地」。
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](./package.json)
 [![VS Code Engine](https://img.shields.io/badge/VS%20Code-%3E%3D1.95.0-007ACC.svg)](https://code.visualstudio.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9%2B-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Runtime Deps](https://img.shields.io/badge/runtime%20deps-ssh2%20only-2ea44f.svg)](./package.json)
@@ -52,6 +52,7 @@
 - **专属侧边栏差异树**：以工作区文件夹为根节点默认展开，子目录首次加载默认折叠并记住后续展开状态；悬停节点即可查看差异统计、文件大小与修改时间。
 - **原生 Diff 与远端视角**：固定「左侧远端（只读虚拟文档 `/<relPath>`）、右侧本地」布局，单侧存在的文件以空文档对比，文件名使用资源管理器同款文件图标与 Git 装饰色。
 - **高性能分级比对**：大小与 `mtime` 接近时快速跳过，必要时通过流式 SHA-256 校验内容；支持忽略 CRLF / LF 换行符差异，且前 8 KB 含 NUL 字节的二进制文件不会被误判。
+- **实时增量更新**：首次扫描后监听本地文件变化，合并事件突发，只复核发生变化的路径（每个路径一次远端 `stat`，哈希按大小 + `mtime` 缓存），并且只刷新受影响的树节点与装饰色——保存文件后面板原地更新，不再触发全量扫描。大规模变更（如 `git checkout`）自动退化为一次全量扫描；窗口重新获得焦点时只复核当前差异文件。可选的远端低频巡检（默认关闭）可以发现远端新增或删除的文件。
 - **开箱兼容 `sftp.json`**：直接读取常见 SFTP 扩展的配置文件，支持 JSONC 注释与尾随逗号、`profiles` 多环境切换，无配置文件时也可完全通过 VS Code 设置工作。
 - **安全可控的双向同步**：支持单文件与文件夹递归上传/下载（保留时间戳、支持进度取消），覆盖操作默认模态确认，同步完成后直接在内存中移除已一致节点，无需全量重扫。
 - **极简依赖与稳健连接**：运行时仅依赖 `ssh2`（Glob 与 JSONC 解析器均自研无外部依赖），内置懒连接、断线自动重连、15 秒 SSH Keepalive 与 60 秒 SFTP 操作超时保护。
@@ -67,7 +68,7 @@
 - **图形界面**：在 VS Code 扩展面板右上角 `...` 菜单中选择 **从 VSIX 安装...（Install from VSIX...）**，选中下载的 `.vsix` 文件。
 - **命令行**：
   ```bash
-  code --install-extension visual-remote-diff-0.1.0.vsix
+  code --install-extension visual-remote-diff-0.2.0.vsix
   ```
 
 ### 方式二：从源码构建并安装
@@ -79,8 +80,8 @@ git clone https://github.com/cat-zzz/visual-remote-diff.git
 cd visual-remote-diff
 npm install
 npm run package
-# 生成：build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
-code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
+# 生成：build/<YYYYMMDD>/visual-remote-diff-0.2.0.vsix
+code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.2.0.vsix
 ```
 
 ---
@@ -132,7 +133,7 @@ code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
 
    </details>
 
-3. 点击活动栏中的 **Remote Diff** 图标（默认激活后 300ms 会自动执行一次扫描），或点击视图标题栏的刷新按钮 / 运行命令 `Remote Diff: 刷新差异`。
+3. 点击活动栏中的 **Remote Diff** 图标（默认激活后 300ms 自动执行一次扫描，之后根据本地文件变化实时更新），或点击视图标题栏的刷新按钮 / 运行命令 `Remote Diff: 刷新差异`。
 4. 展开侧边栏目录树，单击任意有差异的文件即可在原生 Diff 编辑器中查看对比。
 
 > [!TIP]
@@ -196,7 +197,14 @@ code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
 | `visualRemoteDiff.fastFilter` | `true` | `resource` | 大小相同且 `mtime` 相差 ≤ 2 秒时跳过 SHA-256 内容哈希 |
 | `visualRemoteDiff.maxCompareFileSizeMB` | `16` | `resource` | 超过该大小（MB）的文件只比对大小与 `mtime`，不读取内容计算哈希；`0` 表示不限制 |
 | `visualRemoteDiff.followDirectorySymlinks` | `false` | `resource` | 是否跟随指向目录的符号链接（已内置 `realpath` 防环，仍建议慎用） |
-| `visualRemoteDiff.autoRefresh` | `true` | `window` | 扩展激活后自动执行一次差异扫描 |
+| `visualRemoteDiff.autoRefresh` | `true` | `window` | 扩展激活后执行一次扫描（实时监听在本次扫描后启动） |
+| `visualRemoteDiff.watch.enabled` | `true` | `window` | 监听本地文件变化并增量刷新差异树 |
+| `visualRemoteDiff.watch.debounceMs` | `300` | `window` | 合并文件事件的静默窗口（毫秒），之后只复核变化的路径 |
+| `visualRemoteDiff.watch.focusRevalidate` | `true` | `window` | 窗口重新获得焦点时，仅复核当前存在差异的文件 |
+| `visualRemoteDiff.watch.remoteSweep.enabled` | `false` | `window` | 周期性巡检远端元数据，发现远端新增、修改或删除的文件 |
+| `visualRemoteDiff.watch.remoteSweep.mode` | `metadata` | `window` | `metadata` 列出每个远端目录（可发现内容修改）；`structure` 只 stat 目录、仅列出 mtime 变化的目录（更省流量，只能发现增删） |
+| `visualRemoteDiff.watch.remoteSweep.intervalMs` | `600000` | `window` | 远端巡检基础间隔；无变化时指数退避至最长 30 分钟 |
+| `visualRemoteDiff.watch.remoteSweep.maxIndexEntries` | `200000` | `window` | 巡检元数据索引超过该条目数时自动禁用巡检 |
 
 <details>
 <summary>无 <code>sftp.json</code> 时的回退连接设置（<code>visualRemoteDiff.connection.*</code>，共 8 项）</summary>
@@ -318,6 +326,9 @@ visual-remote-diff/
 │  ├─ extension.ts           # 扩展激活入口、命令注册、配置与文件监听
 │  ├─ controller.ts          # 会话管理、扫描调度、Diff 打开、文件/目录同步与 64 MB 缓存
 │  ├─ scanner.ts             # 本地/远端并发扫描、符号链接处理与分级差异判定
+│  ├─ diffIndex.ts           # 内存差异索引、单路径复核与哈希缓存
+│  ├─ fileWatcher.ts         # 防抖本地监听（忽略规则、自写抑制、风暴退化）
+│  ├─ remoteSweep.ts         # 带预算的远端元数据巡检（T2）：基线索引、续跑游标、退避
 │  ├─ ssh/remoteClient.ts    # 基于 ssh2 的懒连接、指纹校验、分块读写与流式哈希
 │  ├─ config.ts              # 多候选配置文件发现、profiles 合并与回退配置解析
 │  ├─ glob.ts                # 零依赖 .gitignore 风格 Glob 匹配器
@@ -327,7 +338,7 @@ visual-remote-diff/
 │  ├─ confirm.ts             # 按传输方向独立的内存级覆盖确认策略
 │  └─ types.ts & util.ts     # 核心类型定义、并发控制、二进制检测与日志封装
 ├─ scripts/                  # 按日期分目录编译与 VSIX 打包脚本
-├─ test/                     # 单元测试（glob/jsonc/treeModel/confirm/i18n）与可选 SFTP 集成测试
+├─ test/                     # 单元测试（glob/jsonc/treeModel/confirm/i18n/scanner/diffIndex/treePatch/remoteSweep）与可选 SFTP 集成测试
 └─ media/                    # 活动栏视图 SVG 图标
 ```
 
@@ -408,7 +419,7 @@ Windows 默认没有类 Unix 系统上的 `SSH_AUTH_SOCK` 环境变量。如使�
 - 远端文件内容默认按 `UTF-8` 解码显示，非 UTF-8 编码源码可能在 Diff 编辑器中出现乱码。
 - `remotePath` 必须在远端存在且具有读取权限，否则扫描会直接报错。
 - 多根工作区每次仅对比 `visualRemoteDiff.workspaceFolder` 选中的单个文件夹；`virtualWorkspaces` 暂不支持。
-- 内置文件监听器匹配 `**/{sftp.json,sftp.jsonc}`；若使用 `.sftp.json` 并修改了配置，请手动点击刷新。
+- 首次扫描完成后会监听工作区内的本地文件变化。远端一侧的变化会在窗口重新获得焦点、以及打开某个文件的 Diff 时，对“已有差异”的文件重新复核；远端新增/删除文件只有在开启 `visualRemoteDiff.watch.remoteSweep.enabled` 时才会被自动发现（否则需手动刷新）。`sftp.json` / `sftp.jsonc` 的改动会被监听；文件名若为 `.sftp.json`，仍需手动刷新。
 
 ---
 
@@ -420,7 +431,7 @@ Windows 默认没有类 Unix 系统上的 `SSH_AUTH_SOCK` 环境变量。如使�
 npm install          # 安装依赖
 npm run compile      # 编译 TypeScript 至 build/<YYYYMMDD>/
 npm run watch        # 监听源码变动并增量编译
-npm test             # 编译并运行单元测试（glob、jsonc、treeModel、confirm、i18n）
+npm test             # 编译并运行单元测试（glob、jsonc、treeModel、confirm、i18n、scanner、diffIndex、treePatch、remoteSweep）
 npm run package      # 打包生成 VSIX 至 build/<YYYYMMDD>/
 ```
 
@@ -432,7 +443,7 @@ build/
 └─ 20261208/               # 当天编译产物（JS、source map 与 VSIX）
    ├─ extension.js
    ├─ controller.js
-   └─ visual-remote-diff-0.1.0.vsix
+   └─ visual-remote-diff-0.2.0.vsix
 ```
 
 - `package.json` 的 `main` 固定指向 `./build/extension.js`，按 **F5** 启动扩展开发宿主即可直接调试。

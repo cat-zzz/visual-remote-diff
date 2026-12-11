@@ -32,5 +32,12 @@
   "config.maxCompareFileSizeMB.description": "Files larger than this size (MB) are compared by size and mtime only. 0 disables the limit.",
   "config.connectTimeoutMs.description": "SSH connection timeout in milliseconds.",
   "config.followDirectorySymlinks.description": "Follow directory symlinks during scans (use with caution).",
-  "config.autoRefresh.description": "Automatically scan once after extension activation."
+  "config.autoRefresh.description": "Automatically scan once after extension activation.",
+  "config.watch.enabled.description": "Watch local files and update the diff tree incrementally as files change (recommended).",
+  "config.watch.debounceMs.description": "Quiet period (ms) for coalescing file events before re-checking changed paths.",
+  "config.watch.focusRevalidate.description": "When the window regains focus, re-check only the files that currently differ.",
+  "config.watch.remoteSweep.enabled.description": "Periodically sweep remote metadata to discover files added, changed or deleted on the remote side. Off by default; costs directories × round-trips and ~100 bytes per file.",
+  "config.watch.remoteSweep.mode.description": "`metadata` lists every remote directory and compares size/mtime (detects content changes). `structure` stats directories and only lists changed ones (cheaper, detects adds/deletes only).",
+  "config.watch.remoteSweep.intervalMs.description": "Base interval between remote sweeps in milliseconds. Backs off up to 30 minutes while nothing changes.",
+  "config.watch.remoteSweep.maxIndexEntries.description": "Disable the remote sweep when its metadata index would exceed this many entries."
 }

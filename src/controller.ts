@@ -4,7 +4,11 @@ import * as vscode from 'vscode';
 import { ConfigError, resolveConfig, resolveConfigPathForEditing, sftpJsonTemplate } from './config';
 import { OverwriteConfirmation, type OverwriteDirection } from './confirm';
 import { RemoteContentProvider } from './contentProvider';
+import { DiffIndex, type LocalChange } from './diffIndex';
+import { LocalFileWatcher } from './fileWatcher';
+import { IgnoreMatcher } from './glob';
 import { t } from './i18n';
+import { RemoteSweeper } from './remoteSweep';
 import { RemoteDiffScanner } from './scanner';
 import { RemoteClient } from './ssh/remoteClient';
 import { entriesUnderFolder } from './treeModel';
@@ -16,7 +20,7 @@ import {
   statusLabel,
   type DiffTreeNode,
 } from './tree';
-import type { DiffEntry, ResolvedConfig, ScanResult } from './types';
+import type { DiffEntry, DiffPatch, ResolvedConfig, ScanResult } from './types';
 import {
   errorMessage,
   formatBytes,
@@ -30,6 +34,18 @@ import {
 
 const LARGE_REMOTE_FILE = 50 * 1024 * 1024;
 const REMOTE_TEXT_CACHE_BYTES = 64 * 1024 * 1024;
+/** Batch size at which a full scan is cheaper than per-path revalidation. */
+const WATCH_STORM_THRESHOLD = 250;
+/** Minimum gap between full scans triggered by local change storms. */
+const STORM_COOLDOWN_MS = 10_000;
+/** Remote sweep limits: requests and wall-clock time per run. */
+const REMOTE_SWEEP_RTT_BUDGET = 2000;
+const REMOTE_SWEEP_TIME_BUDGET_MS = 10_000;
+const REMOTE_SWEEP_CONTINUE_MS = 2_000;
+const REMOTE_SWEEP_RETRY_MS = 60_000;
+const REMOTE_SWEEP_MAX_INTERVAL_MS = 30 * 60_000;
+/** Changed paths at which a remote sweep escalates to a full scan. */
+const REMOTE_SWEEP_STORM_THRESHOLD = 250;
 
 /**
  * Owns the remote session, the scan lifecycle and the tree/editor commands.
@@ -39,7 +55,23 @@ export class RemoteDiffController implements vscode.Disposable {
   private client?: RemoteClient;
   private clientKey = '';
   private remoteRoot?: string;
-  private entries: DiffEntry[] = [];
+  private index?: DiffIndex;
+  private watcher?: LocalFileWatcher;
+  private watcherKey = '';
+  private watchSource?: vscode.CancellationTokenSource;
+  private watchPauseDepth = 0;
+  private stormTimer?: NodeJS.Timeout;
+  private stormCooldownUntil = 0;
+  private sweeper?: RemoteSweeper;
+  private sweepSource?: vscode.CancellationTokenSource;
+  private sweepTimer?: NodeJS.Timeout;
+  private sweepDueAt = 0;
+  private sweepRunning = false;
+  private sweepBackoffMs = 0;
+  private windowFocused = vscode.window.state.focused;
+  private busyOperations = 0;
+  private lastRevalidateAt = 0;
+  private readonly listeners: vscode.Disposable[] = [];
   private lastSummary = '';
   private scanSeq = 0;
   private scanSource?: vscode.CancellationTokenSource;
@@ -56,6 +88,26 @@ export class RemoteDiffController implements vscode.Disposable {
     private readonly logger: Logger
   ) {
     this.treeView.description = t('Remote View');
+    this.listeners.push(
+      vscode.window.onDidChangeWindowState((state) => {
+        this.windowFocused = state.focused;
+        if (state.focused) {
+          this.scheduleFocusRevalidation();
+          this.maybeRunRemoteSweep();
+        }
+      }),
+      this.treeView.onDidChangeVisibility(() => {
+        if (this.treeView.visible) {
+          this.scheduleFocusRevalidation();
+          this.maybeRunRemoteSweep();
+        }
+      })
+    );
+  }
+
+  /** Current diff entries; owned by the index once a scan has completed. */
+  private get entries(): DiffEntry[] {
+    return this.index?.list() ?? [];
   }
 
   get isDisposed(): boolean {
@@ -74,6 +126,8 @@ export class RemoteDiffController implements vscode.Disposable {
     }
     const seq = ++this.scanSeq;
     this.scanSource?.cancel();
+    this.sweepSource?.cancel();
+    this.clearStormTimer();
     const source = new vscode.CancellationTokenSource();
     this.scanSource = source;
 
@@ -86,6 +140,10 @@ export class RemoteDiffController implements vscode.Disposable {
         return;
       }
       this.applyConfig(config);
+      // Buffer local events for the duration of the scan so an edit made
+      // mid-scan is replayed against the fresh result instead of being lost.
+      this.startWatching(config);
+      this.pauseWatching();
       const client = this.requireClient();
 
       await vscode.window.withProgress(
@@ -143,6 +201,7 @@ export class RemoteDiffController implements vscode.Disposable {
       if (seq === this.scanSeq && this.scanSource === source) {
         this.scanSource = undefined;
       }
+      this.resumeWatching();
     }
   }
 
@@ -163,7 +222,6 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   private applyResult(result: ScanResult): void {
-    this.entries = result.entries;
     this.remoteRoot = result.remoteRoot;
     this.remoteTextCache.clear();
     this.lastSummary = [
@@ -175,6 +233,31 @@ export class RemoteDiffController implements vscode.Disposable {
     this.tree.setProjectName(this.config?.workspaceFolder.name ?? '');
     this.tree.setResult(result.entries, this.lastSummary);
     this.treeView.message = undefined;
+    this.index?.dispose();
+    const index = new DiffIndex({
+      config: this.requireConfig(),
+      client: this.requireClient(),
+      logger: this.logger,
+      remoteRoot: () => this.ensureRemoteRoot(),
+      onChange: (patch) => {
+        if (this.index === index) {
+          this.applyPatch(patch);
+        }
+      },
+      onRequestFullScan: (reason) => {
+        if (this.index !== index) {
+          return;
+        }
+        this.logger.warn(reason);
+        if (!this.scanSource) {
+          void this.refresh(false);
+        }
+      },
+    });
+    this.index = index;
+    this.index.seed(result.entries);
+    this.startWatching(this.requireConfig());
+    this.seedRemoteSweep(result);
     this.updateStatusForEntries();
     this.logger.info(
       t(
@@ -187,6 +270,363 @@ export class RemoteDiffController implements vscode.Disposable {
         result.remoteRoot
       )
     );
+  }
+
+  /** Applies watcher-driven changes to the tree, status bar and caches. */
+  private applyPatch(patch: DiffPatch): void {
+    if (this.disposed) {
+      return;
+    }
+    this.tree.applyPatch(patch);
+    this.updateStatusForEntries();
+
+    for (const relPath of patch.remoteChanged) {
+      this.remoteTextCache.delete(relPath);
+      this.invalidateRemoteDocument?.(relPath);
+    }
+    if (patch.added.length > 0 || patch.removed.length > 0) {
+      this.logger.info(
+        t(
+          'Live update: {0} added, {1} changed, {2} removed',
+          patch.added.length,
+          patch.updated.length,
+          patch.removed.length
+        )
+      );
+    }
+  }
+
+  private startWatching(config: ResolvedConfig): void {
+    if (this.disposed || !config.watchEnabled) {
+      this.stopWatching();
+      return;
+    }
+    const key = JSON.stringify({
+      root: config.workspaceFolder.uri.fsPath,
+      ignore: config.ignorePatterns,
+      debounceMs: config.watchDebounceMs,
+    });
+    if (this.watcher && this.watcherKey === key) {
+      return;
+    }
+    this.stopWatching();
+    this.watcherKey = key;
+    this.watchSource = new vscode.CancellationTokenSource();
+    this.watcher = new LocalFileWatcher({
+      root: config.workspaceFolder.uri.fsPath,
+      matcher: new IgnoreMatcher(config.ignorePatterns),
+      debounceMs: config.watchDebounceMs,
+      stormThreshold: WATCH_STORM_THRESHOLD,
+      onBatch: (changes) => {
+        void this.handleLocalBatch(changes);
+      },
+      onStorm: (changes) => {
+        this.handleStorm(changes.length);
+      },
+    });
+    this.logger.info(t('Watching for local changes'));
+  }
+
+  private stopWatching(): void {
+    this.watchPauseDepth = 0;
+    this.clearStormTimer();
+    this.stormCooldownUntil = 0;
+    this.watchSource?.cancel();
+    this.watchSource?.dispose();
+    this.watchSource = undefined;
+    this.watcher?.dispose();
+    this.watcher = undefined;
+    this.watcherKey = '';
+  }
+
+  private pauseWatching(): void {
+    this.watchPauseDepth++;
+    if (this.watchPauseDepth > 1) {
+      return;
+    }
+    this.watcher?.pause();
+    this.watchSource?.cancel();
+  }
+
+  private resumeWatching(): void {
+    if (this.watchPauseDepth === 0) {
+      return;
+    }
+    this.watchPauseDepth--;
+    if (this.watchPauseDepth > 0 || !this.watcher) {
+      return;
+    }
+    this.watchSource?.dispose();
+    this.watchSource = new vscode.CancellationTokenSource();
+    this.watcher?.resume();
+    // Retry anything an interrupted batch had to leave behind.
+    const index = this.index;
+    if (index) {
+      const token = this.watchSource.token;
+      void index.reconcile([], token).catch((err) => {
+        if (!isCancelledError(err)) {
+          this.logger.warn(t('Live update failed: {0}', errorMessage(err)));
+        }
+      });
+    }
+  }
+
+  /**
+   * A burst of local changes (branch switch, dependency install) is cheaper to
+   * absorb with one full scan than with hundreds of per-path checks. Repeated
+   * storms are coalesced behind a cooldown so a long burst yields at most one
+   * scan per cooldown window.
+   */
+  private handleStorm(count: number): void {
+    const now = Date.now();
+    if (now < this.stormCooldownUntil) {
+      this.scheduleStormScan();
+      return;
+    }
+    this.stormCooldownUntil = now + STORM_COOLDOWN_MS;
+    this.clearStormTimer();
+    this.logger.info(t('Large local change ({0} paths); running a full scan', count));
+    void this.refresh(false);
+  }
+
+  private clearStormTimer(): void {
+    if (this.stormTimer) {
+      clearTimeout(this.stormTimer);
+      this.stormTimer = undefined;
+    }
+  }
+
+  private scheduleStormScan(): void {
+    if (this.stormTimer || this.disposed) {
+      return;
+    }
+    const delay = Math.max(0, this.stormCooldownUntil - Date.now());
+    this.stormTimer = setTimeout(() => {
+      this.stormTimer = undefined;
+      if (!this.disposed && !this.scanSource) {
+        this.stormCooldownUntil = Date.now() + STORM_COOLDOWN_MS;
+        void this.refresh(false);
+      }
+    }, delay);
+  }
+
+  private async handleLocalBatch(changes: readonly LocalChange[]): Promise<void> {
+    const index = this.index;
+    const token = this.watchSource?.token;
+    if (!index || !token || this.disposed) {
+      return;
+    }
+    try {
+      await index.reconcile(changes, token);
+    } catch (err) {
+      if (!isCancelledError(err)) {
+        this.logger.warn(t('Live update failed: {0}', errorMessage(err)));
+      }
+    }
+  }
+
+  private scheduleFocusRevalidation(): void {
+    const config = this.config;
+    const index = this.index;
+    const token = this.watchSource?.token;
+    if (
+      this.disposed ||
+      this.watchPauseDepth > 0 ||
+      !config?.watchEnabled ||
+      !config.watchFocusRevalidate ||
+      !index ||
+      index.size === 0 ||
+      !token ||
+      token.isCancellationRequested
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - this.lastRevalidateAt < 5000) {
+      return;
+    }
+    this.lastRevalidateAt = now;
+    void index.revalidate(token).catch((err) => {
+      if (!isCancelledError(err)) {
+        this.logger.warn(t('Live update failed: {0}', errorMessage(err)));
+      }
+    });
+  }
+
+  /** Creates the remote sweep baseline from the metadata captured by a scan. */
+  private seedRemoteSweep(result: ScanResult): void {
+    this.stopRemoteSweep();
+    const config = this.config;
+    if (!config?.remoteSweepEnabled || this.disposed) {
+      return;
+    }
+    if (result.remoteFileMetadata.size === 0 && result.remoteDirMetadata.size === 0) {
+      return;
+    }
+    this.sweeper = new RemoteSweeper({
+      client: this.requireClient(),
+      remoteRoot: () => this.ensureRemoteRoot(),
+      matcher: new IgnoreMatcher(config.ignorePatterns),
+      followDirectorySymlinks: config.followDirectorySymlinks,
+      mode: config.remoteSweepMode,
+      concurrency: Math.max(1, Math.min(6, config.concurrency)),
+      maxIndexEntries: config.remoteSweepMaxIndexEntries,
+      budgetRtts: REMOTE_SWEEP_RTT_BUDGET,
+      budgetMs: REMOTE_SWEEP_TIME_BUDGET_MS,
+      logger: this.logger,
+    });
+    this.sweeper.seed(result.remoteFileMetadata, result.remoteDirMetadata);
+    this.scheduleRemoteSweep(config.remoteSweepIntervalMs);
+    this.logger.info(
+      t(
+        'Remote sweep enabled ({0} mode, every {1}s)',
+        config.remoteSweepMode,
+        Math.round(config.remoteSweepIntervalMs / 1000)
+      )
+    );
+  }
+
+  private scheduleRemoteSweep(delayMs: number): void {
+    if (!this.sweeper || this.disposed) {
+      return;
+    }
+    this.clearSweepTimer();
+    const delay = Math.max(0, delayMs);
+    this.sweepDueAt = Date.now() + delay;
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = undefined;
+      this.sweepDueAt = 0;
+      void this.runRemoteSweep();
+    }, delay);
+  }
+
+  /** Brings a due sweep forward when the window/view becomes active again. */
+  private maybeRunRemoteSweep(): void {
+    if (!this.sweeper || this.sweepRunning || this.disposed) {
+      return;
+    }
+    if (Date.now() >= this.sweepDueAt) {
+      this.scheduleRemoteSweep(500);
+    }
+  }
+
+  private async runRemoteSweep(): Promise<void> {
+    const config = this.config;
+    const sweeper = this.sweeper;
+    if (!sweeper || !config?.remoteSweepEnabled || this.disposed) {
+      return;
+    }
+    if (
+      this.sweepRunning ||
+      this.scanSource ||
+      this.watchPauseDepth > 0 ||
+      this.busyOperations > 0 ||
+      !this.windowFocused ||
+      !this.treeView.visible
+    ) {
+      this.scheduleRemoteSweep(REMOTE_SWEEP_RETRY_MS);
+      return;
+    }
+
+    this.sweepRunning = true;
+    const source = new vscode.CancellationTokenSource();
+    this.sweepSource = source;
+    let nextDelay = config.remoteSweepIntervalMs;
+
+    try {
+      const result = await sweeper.run(source.token);
+      if (this.disposed || this.sweeper !== sweeper || source.token.isCancellationRequested) {
+        return;
+      }
+      this.logger.info(
+        t(
+          'Remote sweep: {0} changes, {1} directories, {2} requests, {3}ms',
+          result.changed.length,
+          result.directories,
+          result.rtts,
+          result.durationMs
+        )
+      );
+      if (result.overflow) {
+        this.logger.warn(
+          t(
+            'Remote sweep index exceeded {0} entries; disabling remote sweep',
+            config.remoteSweepMaxIndexEntries
+          )
+        );
+        this.stopRemoteSweep();
+        return;
+      }
+      if (result.changed.length > 0) {
+        this.sweepBackoffMs = config.remoteSweepIntervalMs;
+        if (result.changed.length >= REMOTE_SWEEP_STORM_THRESHOLD) {
+          this.logger.info(
+            t('Large remote change ({0} paths); running a full scan', result.changed.length)
+          );
+          void this.refresh(false);
+          return;
+        }
+        await this.applyRemoteChanges(result.changed, source.token);
+      } else if (result.complete) {
+        this.sweepBackoffMs = Math.min(
+          Math.max(this.sweepBackoffMs * 2, config.remoteSweepIntervalMs),
+          REMOTE_SWEEP_MAX_INTERVAL_MS
+        );
+      }
+      nextDelay = result.complete
+        ? Math.max(this.sweepBackoffMs, config.remoteSweepIntervalMs)
+        : REMOTE_SWEEP_CONTINUE_MS;
+    } catch (err) {
+      if (!isCancelledError(err)) {
+        this.logger.warn(t('Remote sweep failed: {0}', errorMessage(err)));
+      }
+      nextDelay = config.remoteSweepIntervalMs;
+    } finally {
+      source.dispose();
+      if (this.sweepSource === source) {
+        this.sweepSource = undefined;
+      }
+      this.sweepRunning = false;
+    }
+
+    if (!this.disposed && this.sweeper === sweeper) {
+      this.scheduleRemoteSweep(nextDelay);
+    }
+  }
+
+  private async applyRemoteChanges(
+    paths: readonly string[],
+    token: vscode.CancellationToken
+  ): Promise<void> {
+    const index = this.index;
+    if (!index || this.disposed) {
+      return;
+    }
+    try {
+      await index.reconcile(paths, token);
+    } catch (err) {
+      if (!isCancelledError(err)) {
+        this.logger.warn(t('Remote sweep failed: {0}', errorMessage(err)));
+      }
+    }
+  }
+
+  private stopRemoteSweep(): void {
+    this.clearSweepTimer();
+    this.sweepSource?.cancel();
+    this.sweepSource?.dispose();
+    this.sweepSource = undefined;
+    this.sweeper = undefined;
+    this.sweepDueAt = 0;
+    this.sweepBackoffMs = 0;
+    this.sweepRunning = false;
+  }
+
+  private clearSweepTimer(): void {
+    if (this.sweepTimer) {
+      clearTimeout(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
   }
 
   private handleScanError(err: unknown, interactive: boolean): void {
@@ -229,13 +669,24 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   private updateStatusForEntries(): void {
-    const count = this.entries.length;
+    const entries = this.entries;
+    const count = entries.length;
+    const live = this.watcher ? `\n${t('Live watch enabled')}` : '';
     if (count === 0) {
-      this.setStatus('$(check) Remote Diff', t('Local and remote match.\n{0}', this.lastSummary));
+      this.setStatus('$(check) Remote Diff', t('Local and remote match.\n{0}', this.lastSummary) + live);
     } else {
-      const modified = this.entries.filter((entry) => entry.status === 'modified').length;
-      const localOnly = this.entries.filter((entry) => entry.status === 'localOnly').length;
-      const remoteOnly = this.entries.filter((entry) => entry.status === 'remoteOnly').length;
+      let modified = 0;
+      let localOnly = 0;
+      let remoteOnly = 0;
+      for (const entry of entries) {
+        if (entry.status === 'modified') {
+          modified++;
+        } else if (entry.status === 'localOnly') {
+          localOnly++;
+        } else {
+          remoteOnly++;
+        }
+      }
       this.setStatus(
         `$(diff) Remote Diff: ${count}`,
         t(
@@ -245,7 +696,7 @@ export class RemoteDiffController implements vscode.Disposable {
           localOnly,
           remoteOnly,
           this.lastSummary
-        )
+        ) + live
       );
     }
   }
@@ -313,9 +764,21 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   async openDiff(item: FileItem): Promise<void> {
-    const entry = item.entry;
+    let entry = item.entry;
     try {
       const config = this.requireConfig();
+      // Cheap tier: re-check just this path so an open diff reflects the
+      // current remote state without waiting for the next focus pass.
+      const index = this.index;
+      const token = this.watchSource?.token;
+      if (index && token && !token.isCancellationRequested) {
+        try {
+          await index.refreshPaths([entry.relPath], token);
+        } catch {
+          /* best effort; the cached entry is still usable */
+        }
+        entry = index.get(entry.relPath) ?? entry;
+      }
       const needsRemote = entry.status !== 'localOnly';
       const needsLocal = entry.status !== 'remoteOnly';
 
@@ -393,6 +856,15 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   async upload(item: FileItem | FolderItem): Promise<void> {
+    this.busyOperations++;
+    try {
+      await this.uploadItem(item);
+    } finally {
+      this.busyOperations--;
+    }
+  }
+
+  private async uploadItem(item: FileItem | FolderItem): Promise<void> {
     if (item instanceof FolderItem) {
       await this.uploadFolder(item);
       return;
@@ -440,6 +912,15 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   async download(item: FileItem | FolderItem): Promise<void> {
+    this.busyOperations++;
+    try {
+      await this.downloadItem(item);
+    } finally {
+      this.busyOperations--;
+    }
+  }
+
+  private async downloadItem(item: FileItem | FolderItem): Promise<void> {
     if (item instanceof FolderItem) {
       await this.downloadFolder(item);
       return;
@@ -478,6 +959,7 @@ export class RemoteDiffController implements vscode.Disposable {
           }
           progress.report({ message: t('Writing local file…') });
           await fs.promises.mkdir(path.dirname(localAbsolute), { recursive: true });
+          this.watcher?.markSelfWrite(entry.relPath);
           await fs.promises.writeFile(localAbsolute, buffer);
           if (entry.remoteMtime !== undefined) {
             try {
@@ -486,6 +968,7 @@ export class RemoteDiffController implements vscode.Disposable {
               /* best effort */
             }
           }
+          this.watcher?.markSelfWrite(entry.relPath, 800);
         }
       );
       if (cancelled) {
@@ -685,6 +1168,7 @@ export class RemoteDiffController implements vscode.Disposable {
                   const remoteAbsolute = joinRemote(root, entry.relPath);
                   const buffer = await client.readFileBuffer(remoteAbsolute, token);
                   await fs.promises.mkdir(path.dirname(localAbsolute), { recursive: true });
+                  this.watcher?.markSelfWrite(entry.relPath);
                   await fs.promises.writeFile(localAbsolute, buffer);
                   if (entry.remoteMtime !== undefined) {
                     try {
@@ -697,6 +1181,7 @@ export class RemoteDiffController implements vscode.Disposable {
                       /* best effort */
                     }
                   }
+                  this.watcher?.markSelfWrite(entry.relPath, 800);
                   downloaded++;
                   downloadedPaths.push(entry.relPath);
                   this.remoteTextCache.delete(entry.relPath);
@@ -831,9 +1316,14 @@ export class RemoteDiffController implements vscode.Disposable {
   onConfigChanged(): void {
     // Invalidate any in-flight scan so its result (computed with the old
     // configuration) is never applied.
+    const hadEntries = this.entries.length > 0;
     this.scanSeq++;
     this.scanSource?.cancel();
     this.scanSource = undefined;
+    this.stopWatching();
+    this.stopRemoteSweep();
+    this.index?.dispose();
+    this.index = undefined;
     this.client?.dispose();
     this.client = undefined;
     this.clientKey = '';
@@ -842,7 +1332,7 @@ export class RemoteDiffController implements vscode.Disposable {
     if (this.disposed) {
       return;
     }
-    if (this.entries.length === 0) {
+    if (!hadEntries) {
       this.tree.setMessage(
         new MessageItem(
           t('Config Changed'),
@@ -854,7 +1344,7 @@ export class RemoteDiffController implements vscode.Disposable {
       );
     }
     this.setStatus('$(refresh) Remote Diff', t('Config changed. Please refresh.'));
-    if (this.entries.length > 0) {
+    if (hadEntries) {
       this.treeView.message = t('Config changed. Please refresh.');
     }
   }
@@ -864,10 +1354,11 @@ export class RemoteDiffController implements vscode.Disposable {
     if (relPaths.length === 0) {
       return;
     }
-    const removed = new Set(relPaths);
-    this.entries = this.entries.filter((entry) => !removed.has(entry.relPath));
-    this.tree.setResult(this.entries, this.lastSummary);
-    this.updateStatusForEntries();
+    this.index?.remove(relPaths);
+    if (!this.index) {
+      this.tree.setResult([], this.lastSummary);
+      this.updateStatusForEntries();
+    }
   }
 
   private removeEntry(relPath: string): void {
@@ -887,10 +1378,18 @@ export class RemoteDiffController implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.stopWatching();
+    this.stopRemoteSweep();
+    this.index?.dispose();
+    this.index = undefined;
     this.scanSource?.cancel();
     this.scanSource?.dispose();
     this.client?.dispose();
     this.client = undefined;
     this.remoteTextCache.clear();
+    for (const listener of this.listeners) {
+      listener.dispose();
+    }
+    this.listeners.length = 0;
   }
 }

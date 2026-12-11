@@ -2,7 +2,7 @@
   "name": "visual-remote-diff",
   "displayName": "Visual Remote Diff",
   "description": "%extension.description%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "license": "MIT",
   "repository": {
@@ -323,6 +323,57 @@
           "default": true,
           "scope": "window",
           "description": "%config.autoRefresh.description%"
+        },
+        "visualRemoteDiff.watch.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "%config.watch.enabled.description%"
+        },
+        "visualRemoteDiff.watch.debounceMs": {
+          "type": "number",
+          "default": 300,
+          "minimum": 50,
+          "maximum": 10000,
+          "scope": "window",
+          "description": "%config.watch.debounceMs.description%"
+        },
+        "visualRemoteDiff.watch.focusRevalidate": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "%config.watch.focusRevalidate.description%"
+        },
+        "visualRemoteDiff.watch.remoteSweep.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "%config.watch.remoteSweep.enabled.description%"
+        },
+        "visualRemoteDiff.watch.remoteSweep.mode": {
+          "type": "string",
+          "enum": [
+            "metadata",
+            "structure"
+          ],
+          "default": "metadata",
+          "scope": "window",
+          "description": "%config.watch.remoteSweep.mode.description%"
+        },
+        "visualRemoteDiff.watch.remoteSweep.intervalMs": {
+          "type": "number",
+          "default": 600000,
+          "minimum": 30000,
+          "maximum": 86400000,
+          "scope": "window",
+          "description": "%config.watch.remoteSweep.intervalMs.description%"
+        },
+        "visualRemoteDiff.watch.remoteSweep.maxIndexEntries": {
+          "type": "number",
+          "default": 200000,
+          "minimum": 1000,
+          "scope": "window",
+          "description": "%config.watch.remoteSweep.maxIndexEntries.description%"
         }
       }
     }

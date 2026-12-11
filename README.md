@@ -6,7 +6,7 @@
 
 Displays only differing files while preserving the folder hierarchy, and opens native diffs with **Remote on the left ↔ Local on the right**.
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](./package.json)
 [![VS Code Engine](https://img.shields.io/badge/VS%20Code-%3E%3D1.95.0-007ACC.svg)](https://code.visualstudio.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9%2B-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Runtime Deps](https://img.shields.io/badge/runtime%20deps-ssh2%20only-2ea44f.svg)](./package.json)
@@ -52,6 +52,7 @@ When you want to keep your full local toolchain (Git, AI coding assistants, loca
 - **Dedicated Diff Tree View**: Expands the workspace root by default while keeping subfolders collapsed on first load (preserving expand/collapse state across refreshes), with folder stats, file sizes, and timestamps in hover tooltips.
 - **Native Diff & Remote Perspective**: Always places the remote file (`vrd-remote:/<relPath>`) on the left and the local file on the right, using empty placeholders for one-sided files along with your active file icon theme and Git decoration colors.
 - **Fast Multi-Tier Comparison**: Skips hashing when size and `mtime` match within 2 seconds, falls back to streaming SHA-256 otherwise, optionally ignores CRLF/LF differences, and protects binary files (NUL byte in the first 8 KB) from false matches.
+- **Live Incremental Updates**: Watches local files after the first scan, coalesces event bursts, and re-checks only the changed paths (one remote `stat` per path, hashes cached by size + `mtime`). Only the affected tree nodes and decorations are refreshed, so a save updates the sidebar in place instead of re-running a full scan. Large bursts (e.g. `git checkout`) automatically fall back to a single full scan, and window focus re-validates the current diff set. An optional low-frequency remote sweep (off by default) discovers files added or deleted on the remote side.
 - **Drop-In `sftp.json` Compatibility**: Supports JSONC comments, trailing commas, and multi-environment `profiles`, or works entirely via VS Code settings when no `sftp.json` exists.
 - **Safe Bidirectional Sync**: Upload or download individual files or entire folders recursively (preserving timestamps with progress and cancellation), removing synced entries from the tree in memory without re-scanning the entire workspace.
 - **Minimal & Resilient**: `ssh2` is the sole runtime dependency (custom zero-dependency glob matcher and JSONC parser), backed by lazy connections, automatic reconnects, 15s SSH keepalive, and 60s SFTP operation timeouts.
@@ -67,7 +68,7 @@ Download the latest `visual-remote-diff-<version>.vsix` from [GitHub Releases](h
 - **VS Code UI**: Open the Extensions view `...` menu, choose **Install from VSIX...**, and select the downloaded `.vsix` file.
 - **CLI**:
   ```bash
-  code --install-extension visual-remote-diff-0.1.0.vsix
+  code --install-extension visual-remote-diff-0.2.0.vsix
   ```
 
 ### Option 2: Build from Source
@@ -79,8 +80,8 @@ git clone https://github.com/cat-zzz/visual-remote-diff.git
 cd visual-remote-diff
 npm install
 npm run package
-# Output: build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
-code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
+# Output: build/<YYYYMMDD>/visual-remote-diff-0.2.0.vsix
+code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.2.0.vsix
 ```
 
 ---
@@ -132,7 +133,7 @@ code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.1.0.vsix
 
    </details>
 
-3. Click the **Remote Diff** icon in the Activity Bar (auto-scans 300ms after activation by default), or trigger the refresh button / `Remote Diff: Refresh` command.
+3. Click the **Remote Diff** icon in the Activity Bar (auto-scans 300ms after activation by default, then updates live from file events), or trigger the refresh button / `Remote Diff: Refresh` command.
 4. Expand the tree and click any differing file to open the native diff editor.
 
 > [!TIP]
@@ -196,7 +197,14 @@ Core settings under `visualRemoteDiff.*`:
 | `visualRemoteDiff.fastFilter` | `true` | `resource` | Skip SHA-256 hashing when size matches and `mtime` differs by ≤ 2 seconds |
 | `visualRemoteDiff.maxCompareFileSizeMB` | `16` | `resource` | Files larger than this limit (MB) are compared only by size and `mtime`; `0` disables the limit |
 | `visualRemoteDiff.followDirectorySymlinks` | `false` | `resource` | Follow directory symlinks during scans (uses `realpath` cycle detection; use with caution) |
-| `visualRemoteDiff.autoRefresh` | `true` | `window` | Automatically run a scan once after extension activation |
+| `visualRemoteDiff.autoRefresh` | `true` | `window` | Run one scan after extension activation (live watching starts after this scan) |
+| `visualRemoteDiff.watch.enabled` | `true` | `window` | Watch local files and update the diff tree incrementally |
+| `visualRemoteDiff.watch.debounceMs` | `300` | `window` | Quiet period (ms) for coalescing file events before re-checking changed paths |
+| `visualRemoteDiff.watch.focusRevalidate` | `true` | `window` | Re-check only the currently differing files when the window regains focus |
+| `visualRemoteDiff.watch.remoteSweep.enabled` | `false` | `window` | Periodically sweep remote metadata to discover remote-side additions, changes and deletions |
+| `visualRemoteDiff.watch.remoteSweep.mode` | `metadata` | `window` | `metadata` lists every remote directory (detects content changes); `structure` stats directories and lists only changed ones (cheaper, adds/deletes only) |
+| `visualRemoteDiff.watch.remoteSweep.intervalMs` | `600000` | `window` | Base interval between remote sweeps; backs off up to 30 minutes while nothing changes |
+| `visualRemoteDiff.watch.remoteSweep.maxIndexEntries` | `200000` | `window` | Disable the sweep when its metadata index would exceed this many entries |
 
 <details>
 <summary>Fallback connection settings when <code>sftp.json</code> is absent (<code>visualRemoteDiff.connection.*</code>, 8 settings)</summary>
@@ -318,6 +326,9 @@ visual-remote-diff/
 │  ├─ extension.ts           # Extension activation, command registration, watchers
 │  ├─ controller.ts          # Session lifecycle, scan orchestration, diff, sync, 64 MB cache
 │  ├─ scanner.ts             # Concurrent local/remote walkers, symlinks, tiered diff classification
+│  ├─ diffIndex.ts           # In-memory diff state, per-path reconcile, hash cache
+│  ├─ fileWatcher.ts         # Debounced local watcher (ignore + self-write filtering, storm fallback)
+│  ├─ remoteSweep.ts         # Budgeted remote metadata sweep (T2): baseline index, cursor, backoff
 │  ├─ ssh/remoteClient.ts    # ssh2 wrapper: lazy connect, fingerprint check, chunked I/O, hashing
 │  ├─ config.ts              # Config discovery, profiles merge, fallback settings
 │  ├─ glob.ts                # Zero-dependency .gitignore-style glob matcher
@@ -327,7 +338,7 @@ visual-remote-diff/
 │  ├─ confirm.ts             # Direction-scoped in-memory overwrite confirmation policy
 │  └─ types.ts & util.ts     # Core types, concurrency pool, binary detection, logger
 ├─ scripts/                  # Date-bucketed TypeScript build & VSIX packaging scripts
-├─ test/                     # Unit tests (glob/jsonc/treeModel/confirm/i18n) & optional SFTP test
+├─ test/                     # Unit tests (glob/jsonc/treeModel/confirm/i18n/scanner/diffIndex/treePatch/remoteSweep) & optional SFTP test
 └─ media/                    # Activity Bar SVG icon
 ```
 
@@ -408,7 +419,7 @@ Windows does not set `SSH_AUTH_SOCK`. If you run the Windows OpenSSH Authenticat
 - Remote text is decoded as `UTF-8`.
 - `remotePath` must exist and be readable on the remote host.
 - Multi-root workspaces compare one folder at a time (`visualRemoteDiff.workspaceFolder`); `virtualWorkspaces` is not supported.
-- The built-in file watcher matches `**/{sftp.json,sftp.jsonc}`; if you edit `.sftp.json`, click refresh manually.
+- After the first scan, a workspace watcher tracks local changes. Remote-side changes are re-checked for files that already differ (on window focus and when opening a diff). Remote additions and deletions are only discovered when `visualRemoteDiff.watch.remoteSweep.enabled` is on (or after a manual refresh). Config changes are picked up for `sftp.json` / `sftp.jsonc`; editing a file named `.sftp.json` still requires a manual refresh.
 
 ---
 
@@ -432,7 +443,7 @@ build/
 └─ 20261208/               # Daily compiled JS, source maps, and VSIX
    ├─ extension.js
    ├─ controller.js
-   └─ visual-remote-diff-0.1.0.vsix
+   └─ visual-remote-diff-0.2.0.vsix
 ```
 
 - `package.json` `main` always points to `./build/extension.js`, so pressing **F5** launches the Extension Development Host directly.
