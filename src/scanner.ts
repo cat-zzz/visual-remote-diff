@@ -6,7 +6,7 @@ import type * as vscode from 'vscode';
 import { IgnoreMatcher } from './glob';
 import { t } from './i18n';
 import type { RemoteClient } from './ssh/remoteClient';
-import type { DiffEntry, ResolvedConfig, ScanResult } from './types';
+import type { DiffEntry, FileInfo, ResolvedConfig, ScanResult } from './types';
 import {
   CancelledError,
   errorMessage,
@@ -22,15 +22,44 @@ const MTIME_TOLERANCE_MS = 2000;
 const LOCAL_DIR_CONCURRENCY = 8;
 const LOCAL_ENTRY_CONCURRENCY = 16;
 
-interface FileInfo {
-  size: number;
-  mtimeMs: number;
+export type { FileInfo };
+
+export type LocalHashFn = (
+  filePath: string,
+  ignoreLineEndings: boolean,
+  token?: vscode.CancellationToken
+) => Promise<string>;
+
+export type RemoteHashFn = (
+  remotePath: string,
+  ignoreLineEndings: boolean,
+  token?: vscode.CancellationToken
+) => Promise<string>;
+
+/** Minimal remote surface needed to hash one file. */
+export interface RemoteCompareClient {
+  hashFile(
+    remotePath: string,
+    ignoreLineEndings: boolean,
+    token?: vscode.CancellationToken
+  ): Promise<{ hash: string; size: number }>;
+}
+
+export interface ClassifyOptions {
+  /**
+   * When false, equal sizes are always confirmed by content hashing instead of
+   * trusting a small mtime delta. Event-driven updates must use `false`.
+   */
+  trustMtime?: boolean;
+  onContentCheck?: () => void;
+  hashLocal?: LocalHashFn;
+  hashRemote?: RemoteHashFn;
 }
 
 type ProgressReporter = (message: string, force?: boolean) => void;
 
 /** Rejects names that could escape the remote root or break Windows path mapping. */
-function isSafeEntryName(name: string): boolean {
+export function isSafeEntryName(name: string): boolean {
   return Boolean(name) && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\\') && !name.includes('\0');
 }
 
@@ -45,7 +74,7 @@ function createReporter(progress: vscode.Progress<{ message?: string; increment?
   };
 }
 
-function hashLocalFile(
+export function hashLocalFile(
   filePath: string,
   ignoreLineEndings: boolean,
   token?: vscode.CancellationToken
@@ -189,6 +218,11 @@ async function scanLocalFiles(
   return files;
 }
 
+interface RemoteTreeScan {
+  files: Map<string, FileInfo>;
+  dirs: Map<string, number>;
+}
+
 async function scanRemoteFiles(
   client: RemoteClient,
   root: string,
@@ -197,10 +231,20 @@ async function scanRemoteFiles(
   logger: Logger,
   token: vscode.CancellationToken,
   onProgress: (count: number) => void
-): Promise<Map<string, FileInfo>> {
+): Promise<RemoteTreeScan> {
   const files = new Map<string, FileInfo>();
+  const dirs = new Map<string, number>();
   const followedSymlinkDirs = new Set<string>();
   let frontier: string[] = [''];
+
+  try {
+    const rootMeta = await client.stat(root);
+    if (rootMeta?.isDirectory) {
+      dirs.set('', rootMeta.mtimeMs);
+    }
+  } catch {
+    /* structure probing degrades gracefully without the root mtime */
+  }
 
   while (frontier.length > 0) {
     throwIfCancelled(token);
@@ -232,6 +276,7 @@ async function scanRemoteFiles(
 
           if (meta.isDirectory) {
             if (!matcher.isIgnored(rel, true)) {
+              dirs.set(rel, meta.mtimeMs);
               children.push(rel);
             }
             continue;
@@ -271,6 +316,7 @@ async function scanRemoteFiles(
               continue;
             }
             if (!matcher.isIgnored(rel, true)) {
+              dirs.set(rel, target.mtimeMs);
               children.push(rel);
             }
           } else if (target.isFile && !matcher.isIgnored(rel, false)) {
@@ -284,7 +330,100 @@ async function scanRemoteFiles(
     frontier = next.flat();
     onProgress(files.size);
   }
-  return files;
+  return { files, dirs };
+}
+
+/**
+ * Compares one path. Missing sides produce `localOnly` / `remoteOnly`; when
+ * both sides exist the pair is classified as equal (undefined) or modified.
+ *
+ * `trustMtime: false` is required for event-driven updates: a file that was
+ * just saved is naturally close in mtime to its previous state, so an mtime
+ * heuristic would hide the change.
+ */
+export async function classifyFilePair(
+  config: ResolvedConfig,
+  client: RemoteCompareClient,
+  remoteRoot: string,
+  relPath: string,
+  local: FileInfo | undefined,
+  remote: FileInfo | undefined,
+  token: vscode.CancellationToken,
+  options: ClassifyOptions = {}
+): Promise<DiffEntry | undefined> {
+  if (!local && !remote) {
+    return undefined;
+  }
+  if (!local) {
+    return {
+      relPath,
+      status: 'remoteOnly',
+      remoteSize: remote!.size,
+      remoteMtime: remote!.mtimeMs,
+    };
+  }
+  if (!remote) {
+    return {
+      relPath,
+      status: 'localOnly',
+      localSize: local.size,
+      localMtime: local.mtimeMs,
+    };
+  }
+
+  const base: DiffEntry = {
+    relPath,
+    status: 'modified',
+    localSize: local.size,
+    remoteSize: remote.size,
+    localMtime: local.mtimeMs,
+    remoteMtime: remote.mtimeMs,
+  };
+  const localAbsolute = path.join(config.workspaceFolder.uri.fsPath, ...relPath.split('/'));
+  const remoteAbsolute = posix.join(remoteRoot, relPath);
+  const mtimeClose = Math.abs(local.mtimeMs - remote.mtimeMs) <= MTIME_TOLERANCE_MS;
+  const maxSize = config.maxCompareFileSize;
+  const tooLarge = maxSize > 0 && Math.max(local.size, remote.size) > maxSize;
+  const onContentCheck = options.onContentCheck ?? (() => undefined);
+  const hashLocal: LocalHashFn =
+    options.hashLocal ?? ((filePath, ignoreEol, tok) => hashLocalFile(filePath, ignoreEol, tok));
+  const hashRemote: RemoteHashFn =
+    options.hashRemote ??
+    ((remotePath, ignoreEol, tok) =>
+      client.hashFile(remotePath, ignoreEol, tok).then((result) => result.hash));
+
+  if (local.size === remote.size) {
+    if (local.size === 0) {
+      return undefined;
+    }
+    if (tooLarge) {
+      // Content hashing is disabled for huge files; fall back to metadata.
+      return mtimeClose ? undefined : base;
+    }
+    if (config.fastFilter && options.trustMtime !== false && mtimeClose) {
+      return undefined;
+    }
+    onContentCheck();
+    const [localHash, remoteHash] = await Promise.all([
+      hashLocal(localAbsolute, config.ignoreLineEndings, token),
+      hashRemote(remoteAbsolute, config.ignoreLineEndings, token),
+    ]);
+    return localHash === remoteHash ? undefined : base;
+  }
+
+  // Sizes differ. With line-ending normalization enabled the difference may
+  // vanish after stripping CRs, so hash both sides before reporting.
+  if (config.ignoreLineEndings && !tooLarge) {
+    onContentCheck();
+    const [localHash, remoteHash] = await Promise.all([
+      hashLocal(localAbsolute, true, token),
+      hashRemote(remoteAbsolute, true, token),
+    ]);
+    if (localHash === remoteHash) {
+      return undefined;
+    }
+  }
+  return base;
 }
 
 /**
@@ -318,7 +457,7 @@ export class RemoteDiffScanner {
     throwIfCancelled(token);
 
     report(t('Scanning remote {0}…', remoteRoot), true);
-    const remoteFiles = await scanRemoteFiles(
+    const remoteTree = await scanRemoteFiles(
       this.client,
       remoteRoot,
       matcher,
@@ -327,6 +466,7 @@ export class RemoteDiffScanner {
       token,
       (count) => report(t('Scanning remote: {0} files', count))
     );
+    const remoteFiles = remoteTree.files;
     throwIfCancelled(token);
 
     const entries: DiffEntry[] = [];
@@ -365,9 +505,20 @@ export class RemoteDiffScanner {
         this.config.compareConcurrency,
         async (item) => {
           try {
-            return await this.classify(item.relPath, item.local, item.remote, token, () => {
-              contentChecks++;
-            });
+            return await classifyFilePair(
+              this.config,
+              this.client,
+              remoteRoot,
+              item.relPath,
+              item.local,
+              item.remote,
+              token,
+              {
+                onContentCheck: () => {
+                  contentChecks++;
+                },
+              }
+            );
           } catch (err) {
             if (isCancelledError(err) || token.isCancellationRequested) {
               throw err;
@@ -397,62 +548,8 @@ export class RemoteDiffScanner {
       remoteRoot,
       contentChecks,
       durationMs: Date.now() - startedAt,
+      remoteFileMetadata: remoteFiles,
+      remoteDirMetadata: remoteTree.dirs,
     };
-  }
-
-  private async classify(
-    relPath: string,
-    local: FileInfo,
-    remote: FileInfo,
-    token: vscode.CancellationToken,
-    onContentCheck: () => void
-  ): Promise<DiffEntry | undefined> {
-    const base = {
-      relPath,
-      localSize: local.size,
-      remoteSize: remote.size,
-      localMtime: local.mtimeMs,
-      remoteMtime: remote.mtimeMs,
-    };
-    const localAbsolute = path.join(this.config.workspaceFolder.uri.fsPath, ...relPath.split('/'));
-    const remoteAbsolute = posix.join(
-      await this.client.resolveRoot(this.config.connection.remotePath, token),
-      relPath
-    );
-    const mtimeClose = Math.abs(local.mtimeMs - remote.mtimeMs) <= MTIME_TOLERANCE_MS;
-    const maxSize = this.config.maxCompareFileSize;
-    const tooLarge = maxSize > 0 && Math.max(local.size, remote.size) > maxSize;
-
-    if (local.size === remote.size) {
-      if (this.config.fastFilter && mtimeClose) {
-        return undefined;
-      }
-      if (local.size === 0) {
-        return undefined;
-      }
-      if (tooLarge) {
-        return mtimeClose ? undefined : { ...base, status: 'modified' };
-      }
-      onContentCheck();
-      const [localHash, remoteHash] = await Promise.all([
-        hashLocalFile(localAbsolute, this.config.ignoreLineEndings, token),
-        this.client.hashFile(remoteAbsolute, this.config.ignoreLineEndings, token),
-      ]);
-      return localHash === remoteHash.hash ? undefined : { ...base, status: 'modified' };
-    }
-
-    // Sizes differ. With line-ending normalization enabled the difference may
-    // vanish after stripping CRs, so hash both sides before reporting.
-    if (this.config.ignoreLineEndings && !tooLarge) {
-      onContentCheck();
-      const [localHash, remoteHash] = await Promise.all([
-        hashLocalFile(localAbsolute, true, token),
-        this.client.hashFile(remoteAbsolute, true, token),
-      ]);
-      if (localHash === remoteHash.hash) {
-        return undefined;
-      }
-    }
-    return { ...base, status: 'modified' };
   }
 }

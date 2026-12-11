@@ -15,6 +15,20 @@ export interface DiffEntry {
   remoteMtime?: number;
 }
 
+/** Incremental changes produced by the diff index for the tree view. */
+export interface DiffPatch {
+  added: DiffEntry[];
+  updated: DiffEntry[];
+  removed: string[];
+  /** Paths whose remote content may have changed (used to drop cached text). */
+  remoteChanged: string[];
+}
+
+export interface FileInfo {
+  size: number;
+  mtimeMs: number;
+}
+
 export interface ConnectionConfig {
   host: string;
   port: number;
@@ -44,6 +58,17 @@ export interface ResolvedConfig {
   /** 0 means unlimited. */
   maxCompareFileSize: number;
   followDirectorySymlinks: boolean;
+  /** Watch local files and update the tree incrementally. */
+  watchEnabled: boolean;
+  /** Quiet period used to coalesce file events before reconciling. */
+  watchDebounceMs: number;
+  /** Revalidate the current diff set when the window regains focus. */
+  watchFocusRevalidate: boolean;
+  /** Periodically sweep remote metadata to discover remote-side changes. */
+  remoteSweepEnabled: boolean;
+  remoteSweepMode: 'structure' | 'metadata';
+  remoteSweepIntervalMs: number;
+  remoteSweepMaxIndexEntries: number;
 }
 
 export interface ScanResult {
@@ -54,4 +79,8 @@ export interface ScanResult {
   /** Number of file pairs for which content hashes were computed. */
   contentChecks: number;
   durationMs: number;
+  /** Remote file metadata captured during the scan (seeds the remote sweep). */
+  remoteFileMetadata: Map<string, FileInfo>;
+  /** Remote directory mtimes captured during the scan (structure probing). */
+  remoteDirMetadata: Map<string, number>;
 }

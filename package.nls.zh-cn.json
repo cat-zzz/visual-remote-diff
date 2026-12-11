@@ -32,5 +32,12 @@
   "config.maxCompareFileSizeMB.description": "超过该大小（MB）的文件只比较大小与 mtime，不计算哈希；0 表示不限制。",
   "config.connectTimeoutMs.description": "SSH 连接超时（毫秒）。",
   "config.followDirectorySymlinks.description": "是否跟随指向目录的符号链接（慎用）。",
-  "config.autoRefresh.description": "扩展激活后自动扫描一次差异。"
+  "config.autoRefresh.description": "扩展激活后自动扫描一次差异。",
+  "config.watch.enabled.description": "监听本地文件变化并增量刷新差异树（推荐开启）。",
+  "config.watch.debounceMs.description": "合并文件事件的静默窗口（毫秒），之后只复核变化的路径。",
+  "config.watch.focusRevalidate.description": "窗口重新获得焦点时，仅复核当前存在差异的文件。",
+  "config.watch.remoteSweep.enabled.description": "周期性巡检远端元数据，发现远端新增、修改或删除的文件。默认关闭；成本约为“目录数 × 网络往返”，每文件约 100 字节。",
+  "config.watch.remoteSweep.mode.description": "`metadata` 列出每个远端目录并比较大小/mtime（可发现内容修改）；`structure` 只 stat 目录，仅列出 mtime 变化的目录（更省流量，只能发现增删）。",
+  "config.watch.remoteSweep.intervalMs.description": "远端巡检的基础间隔（毫秒）。无变化时指数退避，最长 30 分钟。",
+  "config.watch.remoteSweep.maxIndexEntries.description": "当远端巡检的元数据索引超过该条目数时自动禁用巡检。"
 }

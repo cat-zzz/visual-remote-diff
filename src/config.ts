@@ -318,6 +318,26 @@ export async function resolveConfig(): Promise<ResolvedConfig> {
     fastFilter: settings.get<boolean>('fastFilter', true),
     maxCompareFileSize: Math.max(0, settings.get<number>('maxCompareFileSizeMB', 16)) * 1024 * 1024,
     followDirectorySymlinks: settings.get<boolean>('followDirectorySymlinks', false),
+    watchEnabled: settings.get<boolean>('watch.enabled', true),
+    watchDebounceMs: clampInt(settings.get<number>('watch.debounceMs', 300), 50, 10000, 300),
+    watchFocusRevalidate: settings.get<boolean>('watch.focusRevalidate', true),
+    remoteSweepEnabled: settings.get<boolean>('watch.remoteSweep.enabled', false),
+    remoteSweepMode:
+      settings.get<string>('watch.remoteSweep.mode', 'metadata') === 'structure'
+        ? 'structure'
+        : 'metadata',
+    remoteSweepIntervalMs: clampInt(
+      settings.get<number>('watch.remoteSweep.intervalMs', 600000),
+      30000,
+      86400000,
+      600000
+    ),
+    remoteSweepMaxIndexEntries: clampInt(
+      settings.get<number>('watch.remoteSweep.maxIndexEntries', 200000),
+      1000,
+      10000000,
+      200000
+    ),
   };
 }
 

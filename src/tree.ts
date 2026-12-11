@@ -2,7 +2,7 @@ import { posix } from 'path';
 import * as vscode from 'vscode';
 import { t } from './i18n';
 import { buildTreeModel, emptyTreeModel, type FolderModel, type TreeModel } from './treeModel';
-import type { DiffEntry, DiffStatus } from './types';
+import type { DiffEntry, DiffPatch, DiffStatus } from './types';
 import { formatBytes, formatTimestamp } from './util';
 
 /** Resource URIs used only to inherit file/folder icons from the active icon theme. */
@@ -171,20 +171,25 @@ export class DiffTreeDataProvider
     vscode.Uri | vscode.Uri[] | undefined
   >();
   private readonly statusByPath = new Map<string, DiffStatus>();
+  private readonly entriesByPath = new Map<string, DiffEntry>();
   private projectName = '';
   private model: TreeModel = emptyTreeModel();
   private message?: MessageItem;
+  private summary = '';
 
   readonly onDidChangeTreeData = this.emitter.event;
   readonly onDidChangeFileDecorations = this.decorationEmitter.event;
 
   /** Replaces the diff tree. An empty result shows a "no differences" node. */
   setResult(entries: readonly DiffEntry[], summary?: string): void {
-    this.model = buildTreeModel(entries);
+    this.entriesByPath.clear();
     this.statusByPath.clear();
     for (const entry of entries) {
+      this.entriesByPath.set(entry.relPath, entry);
       this.statusByPath.set(entry.relPath, entry.status);
     }
+    this.summary = summary ?? '';
+    this.model = buildTreeModel(entries);
     this.message =
       entries.length === 0
         ? new MessageItem(
@@ -198,13 +203,122 @@ export class DiffTreeDataProvider
     this.fire();
   }
 
+  /**
+   * Applies an incremental change set. The model is rebuilt in memory (cheap),
+   * but only the affected folders are refreshed in the view, so expansion
+   * state and scroll position survive a save.
+   */
+  applyPatch(patch: DiffPatch): void {
+    const hadEntries = this.entriesByPath.size > 0;
+    for (const relPath of patch.removed) {
+      this.entriesByPath.delete(relPath);
+      this.statusByPath.delete(relPath);
+    }
+    const changed = new Set<string>();
+    for (const entry of [...patch.added, ...patch.updated]) {
+      this.entriesByPath.set(entry.relPath, entry);
+      this.statusByPath.set(entry.relPath, entry.status);
+      changed.add(entry.relPath);
+    }
+    const all = [...this.entriesByPath.values()];
+    this.model = buildTreeModel(all);
+
+    const affected = [...changed, ...patch.removed];
+    if (affected.length > 0) {
+      this.decorationEmitter.fire(
+        affected.map((relPath) => iconUri(FILE_ICON_SCHEME, relPath))
+      );
+    }
+
+    if (all.length === 0) {
+      this.message = new MessageItem(
+        t('No Differences'),
+        this.summary,
+        'check',
+        this.summary ? t('Local and remote match.\n\n{0}', this.summary) : t('Local and remote match.'),
+        'visualRemoteDiff.refresh'
+      );
+      this.fire();
+      return;
+    }
+    if (this.message) {
+      this.message = undefined;
+      this.fire();
+      return;
+    }
+    if (!hadEntries) {
+      // The view was showing the "no differences" node; replace it entirely.
+      this.fire();
+      return;
+    }
+    if (affected.length === 0) {
+      return;
+    }
+
+    const folders = new Set<string>();
+    for (const relPath of affected) {
+      this.addAncestors(relPath, folders);
+    }
+    for (const relPath of folders) {
+      const item = this.folderItemFor(relPath);
+      if (item) {
+        this.emitter.fire(item);
+      }
+    }
+  }
+
   /** Shows a single status / error node instead of the tree. */
   setMessage(message?: MessageItem): void {
     this.model = emptyTreeModel();
     this.statusByPath.clear();
+    this.entriesByPath.clear();
+    this.summary = '';
     this.message = message;
     this.fire();
     this.decorationEmitter.fire(undefined);
+  }
+
+  /** Adds the root and every folder above `relPath` to `folders`. */
+  private addAncestors(relPath: string, folders: Set<string>): void {
+    folders.add('');
+    const parts = relPath.split('/');
+    parts.pop();
+    let current = '';
+    for (const part of parts) {
+      current = current ? `${current}/${part}` : part;
+      folders.add(current);
+    }
+  }
+
+  private folderItemFor(relPath: string): FolderItem | undefined {
+    if (!relPath) {
+      const root: FolderModel = {
+        kind: 'folder',
+        name: this.projectName || t('Project Root'),
+        relPath: '',
+        folders: this.model.folders,
+        files: this.model.files,
+        stats: this.model.stats,
+      };
+      return new FolderItem(root, true);
+    }
+    const model = this.findFolder(this.model.folders, relPath);
+    return model ? new FolderItem(model) : undefined;
+  }
+
+  private findFolder(folders: readonly FolderModel[], relPath: string): FolderModel | undefined {
+    for (const folder of folders) {
+      if (folder.relPath === relPath) {
+        return folder;
+      }
+      if (relPath.startsWith(`${folder.relPath}/`)) {
+        const found = this.findFolder(folder.folders, relPath);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    return undefined;
   }
 
   /** Name shown on the project root node. */
