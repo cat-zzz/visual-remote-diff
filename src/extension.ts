@@ -75,6 +75,10 @@ export function activate(context: vscode.ExtensionContext): void {
       diffItemCommand((item) => controller.download(item))
     ),
     vscode.commands.registerCommand(
+      'visualRemoteDiff.deleteRemote',
+      fileCommand((item) => controller.deleteRemote(item))
+    ),
+    vscode.commands.registerCommand(
       'visualRemoteDiff.copyRemotePath',
       fileCommand((item) => controller.copyRemotePath(item))
     ),

@@ -7,6 +7,7 @@
   "command.openDiff.title": "Open Diff",
   "command.upload.title": "Upload to Remote",
   "command.download.title": "Download to Local",
+  "command.deleteRemote.title": "Delete Remote",
   "command.copyRemotePath.title": "Copy Remote Path",
   "command.openLocalFile.title": "Open Local File",
   "command.showOutput.title": "Show Log",

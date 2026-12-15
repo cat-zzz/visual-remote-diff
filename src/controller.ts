@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { ConfigError, resolveConfig, resolveConfigPathForEditing, sftpJsonTemplate } from './config';
-import { OverwriteConfirmation, type OverwriteDirection } from './confirm';
+import { OverwriteConfirmation, type ConfirmDirection, type OverwriteDirection } from './confirm';
 import { RemoteContentProvider } from './contentProvider';
 import { DiffIndex, type LocalChange } from './diffIndex';
 import { LocalFileWatcher } from './fileWatcher';
@@ -882,7 +882,7 @@ export class RemoteDiffController implements vscode.Disposable {
       const confirmed = await this.confirmOverwrite(
         'upload',
         t('Overwrite remote file with local?\n\n{0}\n→ {1}', entry.relPath, remoteAbsolute),
-        t('Overwrite Remote')
+        t('Upload')
       );
       if (!confirmed) {
         return;
@@ -938,7 +938,7 @@ export class RemoteDiffController implements vscode.Disposable {
       const confirmed = await this.confirmOverwrite(
         'download',
         t('Overwrite local file with remote?\n\n{0}\n→ {1}', remoteAbsolute, entry.relPath),
-        t('Overwrite Local')
+        t('Download')
       );
       if (!confirmed) {
         return;
@@ -989,12 +989,66 @@ export class RemoteDiffController implements vscode.Disposable {
   }
 
   /**
+   * Deletes the remote copy of a file that no longer exists locally.
+   * Always asks for confirmation, so accidental deletion needs an extra click.
+   */
+  async deleteRemote(item: FileItem): Promise<void> {
+    this.busyOperations++;
+    try {
+      await this.deleteRemoteItem(item);
+    } finally {
+      this.busyOperations--;
+    }
+  }
+
+  private async deleteRemoteItem(item: FileItem): Promise<void> {
+    const entry = item.entry;
+    try {
+      if (entry.status !== 'remoteOnly') {
+        void vscode.window.showInformationMessage(
+          t('Only files missing locally can be deleted from remote.')
+        );
+        return;
+      }
+      this.requireConfig();
+      const root = await this.ensureRemoteRoot();
+      const remoteAbsolute = joinRemote(root, entry.relPath);
+      const confirmed = await this.confirmOverwrite(
+        'delete',
+        t('Delete remote file?\n\n{0}\n\nThis cannot be undone.', remoteAbsolute),
+        t('Delete Remote')
+      );
+      if (!confirmed) {
+        return;
+      }
+      const client = this.requireClient();
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: t('Remote Diff: Deleting {0}', entry.relPath),
+          cancellable: false,
+        },
+        async () => {
+          await client.deleteFile(remoteAbsolute);
+        }
+      );
+      this.remoteTextCache.delete(entry.relPath);
+      this.invalidateRemoteDocument?.(entry.relPath);
+      this.removeEntry(entry.relPath);
+      this.logger.info(t('Deleted remote file: {0}', remoteAbsolute));
+      void vscode.window.setStatusBarMessage(t('Deleted: {0}', entry.relPath), 3000);
+    } catch (err) {
+      this.reportActionError(t('Delete failed'), err);
+    }
+  }
+
+  /**
    * Asks for overwrite confirmation unless the user chose `SKIP_CONFIRM_LABEL`.
    * The suppression is per direction and stored on this controller instance, so
    * it only lasts for the current VS Code window; new windows prompt again.
    */
   private async confirmOverwrite(
-    direction: OverwriteDirection,
+    direction: ConfirmDirection,
     message: string,
     confirmLabel: string
   ): Promise<boolean> {
@@ -1013,13 +1067,17 @@ export class RemoteDiffController implements vscode.Disposable {
       this.logger.info(
         direction === 'upload'
           ? t('Upload confirmation suppressed for this window.')
-          : t('Download confirmation suppressed for this window.')
+          : direction === 'download'
+            ? t('Download confirmation suppressed for this window.')
+            : t('Delete confirmation suppressed for this window.')
       );
     } else if (wasSuppressed) {
       this.logger.info(
         direction === 'upload'
           ? t('Skipped upload confirmation in this window.')
-          : t('Skipped download confirmation in this window.')
+          : direction === 'download'
+            ? t('Skipped download confirmation in this window.')
+            : t('Skipped delete confirmation in this window.')
       );
     }
     return confirmed;
@@ -1049,7 +1107,7 @@ export class RemoteDiffController implements vscode.Disposable {
           candidates.length,
           label
         ),
-        t('Overwrite Remote')
+        t('Upload')
       );
       if (!confirmed) {
         return;
@@ -1141,7 +1199,7 @@ export class RemoteDiffController implements vscode.Disposable {
           candidates.length,
           label
         ),
-        t('Overwrite Local')
+        t('Download')
       );
       if (!confirmed) {
         return;
