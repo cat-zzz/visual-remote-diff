@@ -2,7 +2,7 @@
   "name": "visual-remote-diff",
   "displayName": "Visual Remote Diff",
   "description": "%extension.description%",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "local",
   "license": "MIT",
   "repository": {
@@ -89,6 +89,12 @@
         "icon": "$(cloud-download)"
       },
       {
+        "command": "visualRemoteDiff.deleteRemote",
+        "title": "%command.deleteRemote.title%",
+        "category": "Remote Diff",
+        "icon": "$(trash)"
+      },
+      {
         "command": "visualRemoteDiff.copyRemotePath",
         "title": "%command.copyRemotePath.title%",
         "category": "Remote Diff",
@@ -147,6 +153,11 @@
           "group": "inline@3"
         },
         {
+          "command": "visualRemoteDiff.deleteRemote",
+          "when": "view == visualRemoteDiff.view && viewItem == diffFile.remoteOnly",
+          "group": "inline@4"
+        },
+        {
           "command": "visualRemoteDiff.copyRemotePath",
           "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFile\\.(modified|remoteOnly)$/",
           "group": "clipboard@1"
@@ -168,6 +179,10 @@
         },
         {
           "command": "visualRemoteDiff.download",
+          "when": "false"
+        },
+        {
+          "command": "visualRemoteDiff.deleteRemote",
           "when": "false"
         },
         {

@@ -353,6 +353,21 @@ export class RemoteClient {
     this.knownDirs.add(normalized);
   }
 
+  /** Deletes a remote file. A missing file is treated as already deleted. */
+  async deleteFile(remotePath: string, token?: CancellationToken): Promise<void> {
+    throwIfCancelled(token);
+    try {
+      await this.call<void>(`unlink ${remotePath}`, (sftp, done) => {
+        sftp.unlink(remotePath, (err) => done(err));
+      });
+    } catch (err) {
+      if (isNotFound(err)) {
+        return;
+      }
+      throw err;
+    }
+  }
+
   async writeFile(
     remotePath: string,
     data: Buffer,

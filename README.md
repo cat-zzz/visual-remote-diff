@@ -259,7 +259,7 @@ To compare a default-ignored directory (such as `install/`), add `"!install"` to
 | --- | --- | --- | --- |
 | **Modified (`modified`)** | Git Modified | Remote file ↔ Local file | Open Diff, Upload, Download, Copy Remote Path, Open Local File |
 | **Local Only (`localOnly`)** | Git Added | Empty ↔ Local file | Open Diff, Upload, Open Local File |
-| **Remote Only (`remoteOnly`)** | Git Deleted | Remote file ↔ Empty | Open Diff, Download, Copy Remote Path |
+| **Remote Only (`remoteOnly`)** | Git Deleted | Remote file ↔ Empty | Open Diff, Download, Delete Remote, Copy Remote Path |
 
 > [!NOTE]
 > Diffs are opened via `vscode.diff` respecting your native VS Code diff layout preferences. Remote text is served through the read-only `vrd-remote:` virtual document scheme backed by a 64 MB in-memory LRU cache.
@@ -270,6 +270,7 @@ To compare a default-ignored directory (such as `install/`), add `"!install"` to
 - **File context / inline actions**:
   - **Upload** (`local -> remote`): creates missing remote parent directories automatically and preserves local `mtime` on a best-effort basis.
   - **Download** (`remote -> local`): supports cancellation, creates local parent directories automatically, and preserves remote `mtime` on a best-effort basis.
+  - **Delete Remote**: available for `remoteOnly` files whose local copy was deleted; asks for confirmation before deleting the corresponding remote file.
   - **Copy Remote Path**: available for `modified` and `remoteOnly` files (`localOnly` files have no remote path).
   - **Open Local File**: available for `modified` and `localOnly` files.
 - **Folder (including project root) inline actions**: Recursively upload or download all differing files under the folder (concurrency `4`, with progress, cancellation, and a failure summary showing up to 5 errors plus a log button).
