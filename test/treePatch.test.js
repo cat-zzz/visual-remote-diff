@@ -169,3 +169,84 @@ test('metadata updates replace the entry and invalidate its decoration', () => {
   const [file] = provider.getChildren(srcFolder);
   assert.equal(file.entry.status, 'localOnly');
 });
+
+test('children requested through a stale folder element reflect removals', () => {
+  const provider = new DiffTreeDataProvider();
+  provider.setResult([ENTRY_A, ENTRY_B]);
+
+  const rootBefore = provider.getChildren()[0];
+  const srcBefore = provider.getChildren(rootBefore)[0];
+  assert.deepEqual(
+    provider.getChildren(srcBefore).map((child) => child.entry.relPath),
+    ['src/a.txt', 'src/b.txt']
+  );
+
+  provider.applyPatch({
+    added: [],
+    updated: [],
+    removed: ['src/a.txt'],
+    remoteChanged: ['src/a.txt'],
+  });
+
+  // VS Code may call getChildren with the element instance it cached earlier.
+  const rootChildren = provider.getChildren(rootBefore);
+  assert.equal(rootChildren.length, 1);
+  const children = provider.getChildren(srcBefore);
+  assert.deepEqual(
+    children.map((child) => child.entry.relPath),
+    ['src/b.txt']
+  );
+});
+
+test('root children requested through a stale element hide removed folders', () => {
+  const provider = new DiffTreeDataProvider();
+  provider.setResult([ENTRY_A]);
+
+  const rootBefore = provider.getChildren()[0];
+  assert.equal(provider.getChildren(rootBefore).length, 1);
+
+  provider.applyPatch({
+    added: [],
+    updated: [],
+    removed: ['src/a.txt'],
+    remoteChanged: ['src/a.txt'],
+  });
+
+  const roots = provider.getChildren();
+  assert.equal(roots.length, 1);
+  assert.ok(roots[0] instanceof MessageItem);
+  // The stale element no longer resolves to a folder in the current model.
+  assert.deepEqual(provider.getChildren(rootBefore), []);
+});
+
+test('removing entries refreshes the same cached folder elements incrementally', () => {
+  const provider = new DiffTreeDataProvider();
+  provider.setResult([ENTRY_A, ENTRY_B]);
+
+  const rootBefore = provider.getChildren()[0];
+  const srcBefore = provider.getChildren(rootBefore)[0];
+  const fired = [];
+  provider.onDidChangeTreeData((element) => fired.push(element));
+
+  provider.applyPatch({
+    added: [],
+    updated: [],
+    removed: ['src/a.txt'],
+    remoteChanged: ['src/a.txt'],
+  });
+
+  // The fired elements must be the exact instances VS Code already knows.
+  assert.equal(fired.length, 2);
+  assert.ok(fired.includes(rootBefore));
+  assert.ok(fired.includes(srcBefore));
+  assert.equal(fired[0], rootBefore);
+
+  const rootAfter = provider.getChildren()[0];
+  const srcAfter = provider.getChildren(rootAfter)[0];
+  assert.equal(rootAfter, rootBefore);
+  assert.equal(srcAfter, srcBefore);
+  assert.deepEqual(
+    provider.getChildren(srcAfter).map((child) => child.entry.relPath),
+    ['src/b.txt']
+  );
+});

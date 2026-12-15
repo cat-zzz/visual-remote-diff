@@ -46,7 +46,8 @@ export class FolderItem {
   readonly kind = 'folder';
 
   constructor(
-    readonly model: FolderModel,
+    /** Updated in place when an incremental patch rebuilds the model. */
+    public model: FolderModel,
     /** The project root node is expanded on first render. */
     readonly expanded = false
   ) {}
@@ -172,6 +173,12 @@ export class DiffTreeDataProvider
   >();
   private readonly statusByPath = new Map<string, DiffStatus>();
   private readonly entriesByPath = new Map<string, DiffEntry>();
+  /**
+   * Stable FolderItem instances keyed by relPath. VS Code identifies elements
+   * to refresh by object identity, so incremental patches must fire the same
+   * instances that were previously returned by getChildren().
+   */
+  private readonly folderItems = new Map<string, FolderItem>();
   private projectName = '';
   private model: TreeModel = emptyTreeModel();
   private message?: MessageItem;
@@ -190,6 +197,7 @@ export class DiffTreeDataProvider
     }
     this.summary = summary ?? '';
     this.model = buildTreeModel(entries);
+    this.folderItems.clear();
     this.message =
       entries.length === 0
         ? new MessageItem(
@@ -272,6 +280,7 @@ export class DiffTreeDataProvider
     this.model = emptyTreeModel();
     this.statusByPath.clear();
     this.entriesByPath.clear();
+    this.folderItems.clear();
     this.summary = '';
     this.message = message;
     this.fire();
@@ -290,9 +299,14 @@ export class DiffTreeDataProvider
     }
   }
 
-  private folderItemFor(relPath: string): FolderItem | undefined {
+  /**
+   * Resolves a folder against the current model by path. VS Code may ask for
+   * children using a previously returned element, whose embedded model can be
+   * stale after an incremental patch; the path stays valid across patches.
+   */
+  private currentFolder(relPath: string): FolderModel | undefined {
     if (!relPath) {
-      const root: FolderModel = {
+      return {
         kind: 'folder',
         name: this.projectName || t('Project Root'),
         relPath: '',
@@ -300,10 +314,24 @@ export class DiffTreeDataProvider
         files: this.model.files,
         stats: this.model.stats,
       };
-      return new FolderItem(root, true);
     }
-    const model = this.findFolder(this.model.folders, relPath);
-    return model ? new FolderItem(model) : undefined;
+    return this.findFolder(this.model.folders, relPath);
+  }
+
+  private folderItemFor(relPath: string): FolderItem | undefined {
+    const model = this.currentFolder(relPath);
+    if (!model) {
+      this.folderItems.delete(relPath);
+      return undefined;
+    }
+    const existing = this.folderItems.get(relPath);
+    if (existing) {
+      existing.model = model;
+      return existing;
+    }
+    const item = new FolderItem(model, relPath === '');
+    this.folderItems.set(relPath, item);
+    return item;
   }
 
   private findFolder(folders: readonly FolderModel[], relPath: string): FolderModel | undefined {
@@ -352,19 +380,22 @@ export class DiffTreeDataProvider
       if (this.message) {
         return [this.message];
       }
-      const root: FolderModel = {
-        kind: 'folder',
-        name: this.projectName || t('Project Root'),
-        relPath: '',
-        folders: this.model.folders,
-        files: this.model.files,
-        stats: this.model.stats,
-      };
-      return [new FolderItem(root, true)];
+      const root = this.folderItemFor('');
+      return root ? [root] : [];
     }
     if (element instanceof FolderItem) {
-      const folders = element.model.folders.map((folder) => new FolderItem(folder));
-      const files = element.model.files.map((entry) => new FileItem(entry));
+      const model = this.currentFolder(element.model.relPath);
+      if (!model) {
+        return [];
+      }
+      const folders: FolderItem[] = [];
+      for (const folder of model.folders) {
+        const item = this.folderItemFor(folder.relPath);
+        if (item) {
+          folders.push(item);
+        }
+      }
+      const files = model.files.map((entry) => new FileItem(entry));
       return [...folders, ...files];
     }
     return [];
