@@ -250,3 +250,119 @@ test('removing entries refreshes the same cached folder elements incrementally',
     ['src/b.txt']
   );
 });
+
+test('updated entries refresh cached folders and update status, stats and decorations', () => {
+  const provider = new DiffTreeDataProvider();
+  provider.setResult([ENTRY_B]);
+
+  const rootBefore = provider.getChildren()[0];
+  const srcBefore = provider.getChildren(rootBefore)[0];
+  const fired = [];
+  const decorations = [];
+  provider.onDidChangeTreeData((element) => fired.push(element));
+  provider.onDidChangeFileDecorations((uris) => decorations.push(uris));
+
+  const updated = {
+    ...ENTRY_B,
+    status: 'remoteOnly',
+    localSize: undefined,
+    localMtime: undefined,
+    remoteSize: 9,
+    remoteMtime: 20,
+  };
+  provider.applyPatch({
+    added: [],
+    updated: [updated],
+    removed: [],
+    remoteChanged: ['src/b.txt'],
+  });
+
+  assert.equal(fired.length, 2);
+  assert.equal(fired[0], rootBefore);
+  assert.ok(fired.includes(srcBefore));
+  assert.ok(fired.every((element) => element !== undefined));
+  assert.equal(srcBefore.model.stats.total, 1);
+  assert.equal(srcBefore.model.stats.modified, 0);
+  assert.equal(srcBefore.model.stats.remoteOnly, 1);
+
+  const [file] = provider.getChildren(srcBefore);
+  assert.equal(file.entry.status, 'remoteOnly');
+  assert.equal(file.entry.remoteSize, 9);
+  assert.equal(file.toTreeItem().contextValue, 'diffFile.remoteOnly');
+  assert.deepEqual(
+    decorations.at(-1).map((uri) => uri.path),
+    ['/src/b.txt']
+  );
+});
+
+test('removing the only file in a folder hides the folder from the cached root', () => {
+  const provider = new DiffTreeDataProvider();
+  const ENTRY_C = { relPath: 'docs/c.txt', status: 'remoteOnly', remoteSize: 1, remoteMtime: 1 };
+  provider.setResult([ENTRY_A, ENTRY_C]);
+
+  const rootBefore = provider.getChildren()[0];
+  const folderBefore = provider.getChildren(rootBefore).find((item) => item.model.relPath === 'src');
+  assert.ok(folderBefore);
+  const fired = [];
+  provider.onDidChangeTreeData((element) => fired.push(element));
+
+  provider.applyPatch({
+    added: [],
+    updated: [],
+    removed: ['src/a.txt'],
+    remoteChanged: ['src/a.txt'],
+  });
+
+  assert.deepEqual(fired, [rootBefore]);
+  const foldersAfter = provider.getChildren(rootBefore);
+  assert.deepEqual(
+    foldersAfter.map((item) => item.model.relPath),
+    ['docs']
+  );
+  assert.equal(rootBefore.model.stats.total, 1);
+  assert.deepEqual(provider.getChildren(folderBefore), []);
+});
+
+test('a combined patch applies updated and removed entries in one incremental refresh', () => {
+  const provider = new DiffTreeDataProvider();
+  const ENTRY_C = { relPath: 'src/c.txt', status: 'localOnly', localSize: 1, localMtime: 1 };
+  provider.setResult([ENTRY_A, ENTRY_B, ENTRY_C]);
+
+  const rootBefore = provider.getChildren()[0];
+  const srcBefore = provider.getChildren(rootBefore)[0];
+  const fired = [];
+  provider.onDidChangeTreeData((element) => fired.push(element));
+
+  provider.applyPatch({
+    added: [],
+    updated: [{ ...ENTRY_A, status: 'modified', remoteSize: 4, remoteMtime: 5 }],
+    removed: ['src/b.txt'],
+    remoteChanged: ['src/a.txt', 'src/b.txt'],
+  });
+
+  assert.equal(fired.length, 2);
+  assert.equal(fired[0], rootBefore);
+  assert.equal(fired[1], srcBefore);
+  assert.equal(srcBefore.model.stats.total, 2);
+  assert.equal(srcBefore.model.stats.modified, 1);
+  assert.equal(srcBefore.model.stats.localOnly, 1);
+  const children = provider.getChildren(srcBefore);
+  assert.deepEqual(children.map((child) => child.entry.relPath), ['src/a.txt', 'src/c.txt']);
+  assert.equal(children[0].entry.status, 'modified');
+  assert.equal(children[0].entry.remoteSize, 4);
+
+  // Cached folder instances stay stable across the patch.
+  assert.equal(provider.getChildren()[0], rootBefore);
+  assert.equal(provider.getChildren(rootBefore)[0], srcBefore);
+});
+
+test('root folder uses diffFolder.root contextValue while child folders use diffFolder', () => {
+  const provider = new DiffTreeDataProvider();
+  provider.setResult([ENTRY_A]);
+
+  const [root] = provider.getChildren();
+  assert.equal(root.toTreeItem().contextValue, 'diffFolder.root');
+
+  const [src] = provider.getChildren(root);
+  assert.equal(src.toTreeItem().contextValue, 'diffFolder');
+});

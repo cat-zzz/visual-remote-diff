@@ -279,3 +279,80 @@ test('huge new directories fall back to a full scan', async () => {
   assert.equal(fx.fullScanRequested, true);
   assert.equal(fx.index.size, 0);
 });
+
+test('changing remote content emits an updated patch and marks remoteChanged', async () => {
+  const fx = createFixture();
+  fx.addLocal('a.txt', 'hello', 1000);
+  fx.addRemote('a.txt', 'world', 1000);
+  await fx.index.reconcile(['a.txt'], TOKEN);
+  assert.equal(lastPatch(fx.patches).added.length, 1);
+
+  fx.addRemote('a.txt', 'world!', 2000);
+  await fx.index.reconcile(['a.txt'], TOKEN);
+
+  const patch = lastPatch(fx.patches);
+  assert.deepEqual(patch.added, []);
+  assert.deepEqual(patch.removed, []);
+  assert.equal(patch.updated.length, 1);
+  assert.equal(patch.updated[0].relPath, 'a.txt');
+  assert.equal(patch.updated[0].status, 'modified');
+  assert.equal(patch.updated[0].remoteSize, 6);
+  assert.equal(patch.updated[0].remoteMtime, 2000);
+  assert.deepEqual(patch.remoteChanged, ['a.txt']);
+});
+
+test('changing local content emits an updated patch without marking remoteChanged', async () => {
+  const fx = createFixture();
+  fx.addLocal('a.txt', 'hello', 1000);
+  fx.addRemote('a.txt', 'world', 1000);
+  await fx.index.reconcile(['a.txt'], TOKEN);
+
+  fx.local.set('a.txt', { content: 'HELLO', mtimeMs: 2000 });
+  await fx.index.reconcile(['a.txt'], TOKEN);
+
+  const patch = lastPatch(fx.patches);
+  assert.deepEqual(patch.added, []);
+  assert.deepEqual(patch.removed, []);
+  assert.equal(patch.updated.length, 1);
+  assert.equal(patch.updated[0].relPath, 'a.txt');
+  assert.equal(patch.updated[0].status, 'modified');
+  assert.equal(patch.updated[0].localMtime, 2000);
+  assert.deepEqual(patch.remoteChanged, []);
+});
+
+test('deleting a local file still present remotely updates the entry to remoteOnly', async () => {
+  const fx = createFixture();
+  fx.addLocal('a.txt', 'hello', 1000);
+  fx.addRemote('a.txt', 'world', 1000);
+  await fx.index.reconcile(['a.txt'], TOKEN);
+  assert.equal(fx.index.get('a.txt').status, 'modified');
+
+  fx.local.delete('a.txt');
+  await fx.index.reconcile(['a.txt'], TOKEN);
+
+  const patch = lastPatch(fx.patches);
+  assert.deepEqual(patch.added, []);
+  assert.deepEqual(patch.removed, []);
+  assert.equal(patch.updated.length, 1);
+  assert.equal(patch.updated[0].relPath, 'a.txt');
+  assert.equal(patch.updated[0].status, 'remoteOnly');
+  assert.equal(patch.updated[0].localSize, undefined);
+  assert.equal(patch.updated[0].remoteSize, 5);
+  assert.deepEqual(patch.remoteChanged, []);
+});
+
+test('deleting a local-only file emits a removed patch', async () => {
+  const fx = createFixture();
+  fx.addLocal('a.txt', 'hello', 1000);
+  await fx.index.reconcile(['a.txt'], TOKEN);
+  assert.equal(fx.index.get('a.txt').status, 'localOnly');
+
+  fx.local.delete('a.txt');
+  await fx.index.reconcile(['a.txt'], TOKEN);
+
+  const patch = lastPatch(fx.patches);
+  assert.deepEqual(patch.added, []);
+  assert.deepEqual(patch.updated, []);
+  assert.deepEqual(patch.removed, ['a.txt']);
+  assert.deepEqual(patch.remoteChanged, []);
+});
