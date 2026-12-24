@@ -60,7 +60,7 @@ export class FolderItem {
       : vscode.TreeItemCollapsibleState.Collapsed;
     const item = new vscode.TreeItem(this.model.name, state);
     item.id = `${this.expanded ? 'root:' : ''}${FOLDER_ID_PREFIX}${this.model.relPath}`;
-    item.contextValue = 'diffFolder';
+    item.contextValue = this.model.relPath === '' ? 'diffFolder.root' : 'diffFolder';
     item.resourceUri = iconUri(FOLDER_ICON_SCHEME, this.model.relPath);
 
     const tooltip = new vscode.MarkdownString();

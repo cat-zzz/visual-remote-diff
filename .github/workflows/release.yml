@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Verify tag matches package.json version
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED_TAG="v${VERSION}"
+          if [[ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version (${EXPECTED_TAG})."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Package VSIX
+        id: package
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm run package
+          VSIX_PATH="$(find build -maxdepth 2 -type f -name "visual-remote-diff-${VERSION}.vsix" | head -n 1)"
+          if [[ -z "${VSIX_PATH}" || ! -f "${VSIX_PATH}" ]]; then
+            echo "::error::Packaged VSIX for version ${VERSION} was not found under build/."
+            exit 1
+          fi
+          echo "vsix_path=${VSIX_PATH}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create GitHub Release and upload VSIX
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VSIX_PATH: ${{ steps.package.outputs.vsix_path }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ "${TAG}" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${VSIX_PATH}" --clobber
+          else
+            gh release create "${TAG}" "${VSIX_PATH}" \
+              --title "${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi

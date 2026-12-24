@@ -5,6 +5,7 @@
   "command.refresh.title": "Refresh",
   "command.openConfig.title": "Open Config",
   "command.openDiff.title": "Open Diff",
+  "command.openRemoteTerminal.title": "Open Remote Terminal",
   "command.upload.title": "Upload to Remote",
   "command.download.title": "Download to Local",
   "command.deleteRemote.title": "Delete Remote",

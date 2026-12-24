@@ -61,6 +61,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('visualRemoteDiff.refresh', () => controller.refresh(true)),
     vscode.commands.registerCommand('visualRemoteDiff.cancel', () => controller.cancel()),
     vscode.commands.registerCommand('visualRemoteDiff.openConfig', () => controller.openConfig()),
+    vscode.commands.registerCommand('visualRemoteDiff.openRemoteTerminal', () =>
+      controller.openRemoteTerminal()
+    ),
     vscode.commands.registerCommand('visualRemoteDiff.showOutput', () => logger.show()),
     vscode.commands.registerCommand(
       'visualRemoteDiff.openDiff',

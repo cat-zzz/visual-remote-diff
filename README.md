@@ -6,7 +6,7 @@
 
 Displays only differing files while preserving the folder hierarchy, and opens native diffs with **Remote on the left ↔ Local on the right**.
 
-[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-0.2.2-blue.svg)](./package.json)
 [![VS Code Engine](https://img.shields.io/badge/VS%20Code-%3E%3D1.95.0-007ACC.svg)](https://code.visualstudio.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9%2B-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Runtime Deps](https://img.shields.io/badge/runtime%20deps-ssh2%20only-2ea44f.svg)](./package.json)
@@ -54,7 +54,8 @@ When you want to keep your full local toolchain (Git, AI coding assistants, loca
 - **Fast Multi-Tier Comparison**: Skips hashing when size and `mtime` match within 2 seconds, falls back to streaming SHA-256 otherwise, optionally ignores CRLF/LF differences, and protects binary files (NUL byte in the first 8 KB) from false matches.
 - **Live Incremental Updates**: Watches local files after the first scan, coalesces event bursts, and re-checks only the changed paths (one remote `stat` per path, hashes cached by size + `mtime`). Only the affected tree nodes and decorations are refreshed, so a save updates the sidebar in place instead of re-running a full scan. Large bursts (e.g. `git checkout`) automatically fall back to a single full scan, and window focus re-validates the current diff set. An optional low-frequency remote sweep (off by default) discovers files added or deleted on the remote side.
 - **Drop-In `sftp.json` Compatibility**: Supports JSONC comments, trailing commas, and multi-environment `profiles`, or works entirely via VS Code settings when no `sftp.json` exists.
-- **Safe Bidirectional Sync**: Upload or download individual files or entire folders recursively (preserving timestamps with progress and cancellation), removing synced entries from the tree in memory without re-scanning the entire workspace.
+- **Safe Bidirectional Sync**: Upload or download individual files or entire folders recursively (preserving timestamps with progress and cancellation), and explicitly delete `remoteOnly` files on the remote host with confirmation—removing synced or deleted entries from the tree in memory without re-scanning the entire workspace.
+- **Built-in Remote SSH Terminal**: Open an interactive `xterm-256color` SSH terminal directly from the project root's inline terminal icon (or via `Remote Diff: Open Remote Terminal`). Runs over a dedicated `ssh2` connection reusing your `sftp.json`/settings auth and host key fingerprint verification, automatically `cd`s into the resolved `remotePath`, handles streaming UTF-8 decoding and window resizing, and stays alive across config edits.
 - **Minimal & Resilient**: `ssh2` is the sole runtime dependency (custom zero-dependency glob matcher and JSONC parser), backed by lazy connections, automatic reconnects, 15s SSH keepalive, and 60s SFTP operation timeouts.
 
 ---
@@ -68,7 +69,7 @@ Download the latest `visual-remote-diff-<version>.vsix` from [GitHub Releases](h
 - **VS Code UI**: Open the Extensions view `...` menu, choose **Install from VSIX...**, and select the downloaded `.vsix` file.
 - **CLI**:
   ```bash
-  code --install-extension visual-remote-diff-0.2.0.vsix
+  code --install-extension visual-remote-diff-0.2.2.vsix
   ```
 
 ### Option 2: Build from Source
@@ -80,8 +81,8 @@ git clone https://github.com/cat-zzz/visual-remote-diff.git
 cd visual-remote-diff
 npm install
 npm run package
-# Output: build/<YYYYMMDD>/visual-remote-diff-0.2.0.vsix
-code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.2.0.vsix
+# Output: build/<YYYYMMDD>/visual-remote-diff-0.2.2.vsix
+code --install-extension build/<YYYYMMDD>/visual-remote-diff-0.2.2.vsix
 ```
 
 ---
@@ -273,9 +274,9 @@ To compare a default-ignored directory (such as `install/`), add `"!install"` to
   - **Delete Remote**: available for `remoteOnly` files whose local copy was deleted; asks for confirmation before deleting the corresponding remote file.
   - **Copy Remote Path**: available for `modified` and `remoteOnly` files (`localOnly` files have no remote path).
   - **Open Local File**: available for `modified` and `localOnly` files.
-- **Folder (including project root) inline actions**: Recursively upload or download all differing files under the folder (concurrency `4`, with progress, cancellation, and a failure summary showing up to 5 errors plus a log button).
-- **Per-window confirmation suppression**: Choosing the skip-confirmation button in the modal prompt suppresses future prompts only for that transfer direction (`upload` or `download`) in the current VS Code window; reloading or opening a new window restores confirmations.
-- **Status bar & config awareness**: Shows total diff count and status breakdown (click to refresh). Changes to `visualRemoteDiff.*` settings or `sftp.json` / `sftp.jsonc` cancel stale scans and prompt to refresh.
+- **Folder (including project root) inline actions**: Recursively upload or download all differing files under the folder (concurrency `4`, with progress, cancellation, and a failure summary showing up to 5 errors plus a log button). The **project root** also shows an **Open Remote Terminal** icon immediately to the left of **Upload to Remote** to open an interactive SSH shell in the remote root directory.
+- **Per-window confirmation suppression**: Choosing the skip-confirmation button (`Upload & Don't Ask Again`, `Download & Don't Ask Again`, or `Delete & Don't Ask Again`) suppresses subsequent upload, download, and delete confirmations for the current VS Code window (shared across all three operations); reloading or opening a new window restores confirmations.
+- **Status bar & config awareness**: Shows total diff count and status breakdown (click to refresh). Changes to `visualRemoteDiff.*` settings or `sftp.json` / `sftp.jsonc` cancel stale scans and prompt to refresh without closing already-open remote terminals.
 
 ### Commands
 
@@ -283,6 +284,7 @@ To compare a default-ignored directory (such as `install/`), add `"!install"` to
 | --- | --- |
 | `visualRemoteDiff.refresh` | Resolve configuration and run a full local/remote diff scan |
 | `visualRemoteDiff.openConfig` | Open existing config file, or scaffold `.vscode/sftp.json` |
+| `visualRemoteDiff.openRemoteTerminal` | Open an interactive remote SSH terminal in the resolved remote root directory |
 | `visualRemoteDiff.showOutput` | Open the **Remote Diff** output channel (host fingerprints, timings, errors) |
 | `visualRemoteDiff.cancel` | Cancel the active scan |
 
@@ -316,7 +318,7 @@ flowchart TD
     H2 -- "Different hash" --> M
 ```
 
-> After a successful upload or download, both sides are byte-identical, so the controller removes the synced paths from the in-memory tree, updates the status bar, and invalidates cached remote virtual documents **without triggering a full re-scan**.
+> After a successful upload, download, or remote deletion, the controller removes the affected paths from the in-memory tree, updates the status bar, and invalidates cached remote virtual documents **without triggering a full re-scan**.
 
 <details>
 <summary>Project source layout</summary>
@@ -330,16 +332,17 @@ visual-remote-diff/
 │  ├─ diffIndex.ts           # In-memory diff state, per-path reconcile, hash cache
 │  ├─ fileWatcher.ts         # Debounced local watcher (ignore + self-write filtering, storm fallback)
 │  ├─ remoteSweep.ts         # Budgeted remote metadata sweep (T2): baseline index, cursor, backoff
-│  ├─ ssh/remoteClient.ts    # ssh2 wrapper: lazy connect, fingerprint check, chunked I/O, hashing
+│  ├─ ssh/remoteClient.ts    # Shared SSH handshake (connectSshClient) & ssh2 SFTP wrapper: lazy connect, fingerprint check, chunked I/O, hashing
+│  ├─ ssh/remoteTerminal.ts  # Interactive vscode.Pseudoterminal over a dedicated ssh2 PTY shell
 │  ├─ config.ts              # Config discovery, profiles merge, fallback settings
 │  ├─ glob.ts                # Zero-dependency .gitignore-style glob matcher
 │  ├─ jsonc.ts               # Zero-dependency JSONC (comments & trailing commas) parser
 │  ├─ tree.ts & treeModel.ts # Sidebar tree view, Git decorations, folder stats, sorting
 │  ├─ contentProvider.ts     # vrd-remote: virtual document & empty document provider
-│  ├─ confirm.ts             # Direction-scoped in-memory overwrite confirmation policy
+│  ├─ confirm.ts             # Per-window in-memory upload/download/delete confirmation policy
 │  └─ types.ts & util.ts     # Core types, concurrency pool, binary detection, logger
 ├─ scripts/                  # Date-bucketed TypeScript build & VSIX packaging scripts
-├─ test/                     # Unit tests (glob/jsonc/treeModel/confirm/i18n/scanner/diffIndex/treePatch/remoteSweep) & optional SFTP test
+├─ test/                     # Unit tests (glob/jsonc/treeModel/confirm/i18n/scanner/diffIndex/treePatch/remoteSweep/remoteTerminal) & optional SFTP test
 └─ media/                    # Activity Bar SVG icon
 ```
 
@@ -415,7 +418,7 @@ Windows does not set `SSH_AUTH_SOCK`. If you run the Windows OpenSSH Authenticat
 ### Limitations
 
 - Compares files only (and resolved file symlinks); empty directories are not shown.
-- Does not compare file permissions (`mode`) or ownership (`uid`/`gid`), and sync never deletes extra files on either side.
+- Does not compare file permissions (`mode`) or ownership (`uid`/`gid`), and upload/download sync never automatically deletes extra files on either side (remote deletion is only performed explicitly on `remoteOnly` files via **Delete Remote** with confirmation).
 - Directory symlinks are not followed by default (`visualRemoteDiff.followDirectorySymlinks`).
 - Remote text is decoded as `UTF-8`.
 - `remotePath` must exist and be readable on the remote host.
@@ -432,7 +435,7 @@ Windows does not set `SSH_AUTH_SOCK`. If you run the Windows OpenSSH Authenticat
 npm install          # Install dependencies
 npm run compile      # Compile TypeScript to build/<YYYYMMDD>/
 npm run watch        # Watch and rebuild incrementally
-npm test             # Compile and run unit tests (glob, jsonc, treeModel, confirm, i18n)
+npm test             # Compile and run unit tests (glob, jsonc, treeModel, confirm, i18n, scanner, diffIndex, treePatch, remoteSweep, remoteTerminal)
 npm run package      # Build VSIX into build/<YYYYMMDD>/
 ```
 
@@ -444,7 +447,7 @@ build/
 └─ 20261208/               # Daily compiled JS, source maps, and VSIX
    ├─ extension.js
    ├─ controller.js
-   └─ visual-remote-diff-0.2.0.vsix
+   └─ visual-remote-diff-0.2.2.vsix
 ```
 
 - `package.json` `main` always points to `./build/extension.js`, so pressing **F5** launches the Extension Development Host directly.
