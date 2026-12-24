@@ -11,6 +11,7 @@ import { t } from './i18n';
 import { RemoteSweeper } from './remoteSweep';
 import { RemoteDiffScanner } from './scanner';
 import { RemoteClient } from './ssh/remoteClient';
+import { RemoteTerminal } from './ssh/remoteTerminal';
 import { entriesUnderFolder } from './treeModel';
 import {
   DiffTreeDataProvider,
@@ -76,6 +77,7 @@ export class RemoteDiffController implements vscode.Disposable {
   private scanSeq = 0;
   private scanSource?: vscode.CancellationTokenSource;
   private readonly remoteTextCache = new Map<string, string>();
+  private readonly terminals = new Set<vscode.Terminal>();
   private invalidateRemoteDocument?: (relPath: string) => void;
   private disposed = false;
   /** Per-window overwrite confirmation policy; not persisted across windows. */
@@ -1333,6 +1335,38 @@ export class RemoteDiffController implements vscode.Disposable {
     }
   }
 
+  async openRemoteTerminal(): Promise<void> {
+    try {
+      if (!this.config || !this.client) {
+        const config = await resolveConfig();
+        this.applyConfig(config);
+      }
+      const config = this.requireConfig();
+      const remoteRoot = this.remoteRoot ?? (await this.ensureRemoteRoot());
+      let terminal: vscode.Terminal | undefined;
+      const pty = new RemoteTerminal({
+        config: config.connection,
+        remoteRoot,
+        logger: this.logger,
+        onClosed: () => {
+          if (terminal) {
+            this.terminals.delete(terminal);
+          }
+        },
+      });
+      const name = t('Remote: {0}', config.workspaceFolder.name || config.connection.host);
+      terminal = vscode.window.createTerminal({
+        name,
+        pty,
+        iconPath: new vscode.ThemeIcon('terminal'),
+      });
+      this.terminals.add(terminal);
+      terminal.show(false);
+    } catch (err) {
+      this.reportActionError(t('Failed to open remote terminal'), err);
+    }
+  }
+
   async openConfig(): Promise<void> {
     try {
       if (!vscode.workspace.workspaceFolders || vscode.workspace.workspaceFolders.length === 0) {
@@ -1445,6 +1479,10 @@ export class RemoteDiffController implements vscode.Disposable {
     this.client?.dispose();
     this.client = undefined;
     this.remoteTextCache.clear();
+    for (const terminal of this.terminals) {
+      terminal.dispose();
+    }
+    this.terminals.clear();
     for (const listener of this.listeners) {
       listener.dispose();
     }

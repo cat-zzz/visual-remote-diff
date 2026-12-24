@@ -63,6 +63,114 @@ function matchesFingerprint(expected: string, key: Buffer): boolean {
   return expectedDigest === actualDigest;
 }
 
+export interface SshConnectCallbacks {
+  onClose?: () => void;
+  onError?: (err: Error) => void;
+}
+
+/**
+ * Opens and authenticates an `ssh2` Client using the resolved connection config.
+ * `callbacks` are attached as soon as the handshake finishes so there is never
+ * a tick without an `error` listener on the live client.
+ */
+export async function connectSshClient(
+  cfg: ConnectionConfig,
+  log: Logger,
+  callbacks?: SshConnectCallbacks
+): Promise<Client> {
+  const client = new Client();
+  let fingerprintLogged = false;
+
+  const connectConfig: ConnectConfig = {
+    host: cfg.host,
+    port: cfg.port,
+    username: cfg.username,
+    readyTimeout: cfg.connectTimeoutMs,
+    keepaliveInterval: 15_000,
+    keepaliveCountMax: 3,
+    tryKeyboard: Boolean(cfg.password),
+    hostVerifier: (key: Buffer) => {
+      if (!fingerprintLogged) {
+        fingerprintLogged = true;
+        log.info(t('Remote host key fingerprint: {0}', sha256Fingerprint(key)));
+      }
+      if (!cfg.hostFingerprint) {
+        return true;
+      }
+      const matches = matchesFingerprint(cfg.hostFingerprint, key);
+      if (!matches) {
+        log.error(
+          t('Host key fingerprint mismatch: expected {0}, got {1}', cfg.hostFingerprint, sha256Fingerprint(key))
+        );
+      }
+      return matches;
+    },
+  };
+
+  if (cfg.password) {
+    connectConfig.password = cfg.password;
+    client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
+      finish(prompts.map(() => cfg.password ?? ''));
+    });
+  }
+  if (cfg.agent) {
+    connectConfig.agent = cfg.agent;
+  }
+  if (cfg.privateKeyPath) {
+    try {
+      connectConfig.privateKey = await fs.promises.readFile(cfg.privateKeyPath);
+    } catch (err) {
+      throw new Error(
+        t('Cannot read private key {0}: {1}', cfg.privateKeyPath, err instanceof Error ? err.message : String(err))
+      );
+    }
+    if (cfg.passphrase) {
+      connectConfig.passphrase = cfg.passphrase;
+    }
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = (): void => {
+      client.removeListener('ready', onReady);
+      client.removeListener('error', onError);
+    };
+    const onReady = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (callbacks?.onClose) {
+        client.on('close', callbacks.onClose);
+      }
+      if (callbacks?.onError) {
+        client.on('error', callbacks.onError);
+      }
+      resolve();
+    };
+    const onError = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        client.end();
+      } catch {
+        /* ignore */
+      }
+      reject(new Error(t('SSH connection failed ({0}@{1}:{2}): {3}', cfg.username, cfg.host, cfg.port, err.message)));
+    };
+    client.once('ready', onReady);
+    client.once('error', onError);
+    try {
+      client.connect(connectConfig);
+    } catch (err) {
+      onError(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+  });
+
+  return client;
+}
+
 /**
  * Thin promise wrapper around an `ssh2` Client/SFTP session.
  * The connection is opened lazily and re-opened transparently after a drop.
@@ -89,104 +197,31 @@ export class RemoteClient {
       throw new Error(t('SSH client is closed'));
     }
     const cfg = this.config;
-    const client = new Client();
-    let fingerprintLogged = false;
-
-    const connectConfig: ConnectConfig = {
-      host: cfg.host,
-      port: cfg.port,
-      username: cfg.username,
-      readyTimeout: cfg.connectTimeoutMs,
-      keepaliveInterval: 15_000,
-      keepaliveCountMax: 3,
-      tryKeyboard: Boolean(cfg.password),
-      hostVerifier: (key: Buffer) => {
-        if (!fingerprintLogged) {
-          fingerprintLogged = true;
-          this.log.info(t('Remote host key fingerprint: {0}', sha256Fingerprint(key)));
+    const client = await connectSshClient(cfg, this.log, {
+      onClose: () => {
+        this.sftp = undefined;
+        this.client = undefined;
+        this.root = undefined;
+        this.knownDirs.clear();
+        if (!this.disposed) {
+          this.log.warn(t('SSH connection closed'));
         }
-        if (!cfg.hostFingerprint) {
-          return true;
-        }
-        const matches = matchesFingerprint(cfg.hostFingerprint, key);
-        if (!matches) {
-          this.log.error(
-            t('Host key fingerprint mismatch: expected {0}, got {1}', cfg.hostFingerprint, sha256Fingerprint(key))
-          );
-        }
-        return matches;
       },
-    };
-
-    if (cfg.password) {
-      connectConfig.password = cfg.password;
-      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
-        finish(prompts.map(() => cfg.password ?? ''));
-      });
-    }
-    if (cfg.agent) {
-      connectConfig.agent = cfg.agent;
-    }
-    if (cfg.privateKeyPath) {
-      try {
-        connectConfig.privateKey = await fs.promises.readFile(cfg.privateKeyPath);
-      } catch (err) {
-        throw new Error(
-          t('Cannot read private key {0}: {1}', cfg.privateKeyPath, err instanceof Error ? err.message : String(err))
-        );
-      }
-      if (cfg.passphrase) {
-        connectConfig.passphrase = cfg.passphrase;
-      }
-    }
-
-    client.on('close', () => {
-      this.sftp = undefined;
-      this.client = undefined;
-      this.root = undefined;
-      this.knownDirs.clear();
-      if (!this.disposed) {
-        this.log.warn(t('SSH connection closed'));
-      }
-    });
-    client.on('error', (err) => {
-      if (!this.disposed) {
-        this.log.error(t('SSH connection error'), err);
-      }
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const cleanup = (): void => {
-        client.removeListener('ready', onReady);
-        client.removeListener('error', onError);
-      };
-      const onReady = (): void => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve();
-      };
-      const onError = (err: Error): void => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        try {
-          client.end();
-        } catch {
-          /* ignore */
+      onError: (err) => {
+        if (!this.disposed) {
+          this.log.error(t('SSH connection error'), err);
         }
-        reject(new Error(t('SSH connection failed ({0}@{1}:{2}): {3}', cfg.username, cfg.host, cfg.port, err.message)));
-      };
-      client.once('ready', onReady);
-      client.once('error', onError);
-      try {
-        client.connect(connectConfig);
-      } catch (err) {
-        onError(err instanceof Error ? err : new Error(String(err)));
-        return;
-      }
+      },
     });
+
+    if (this.disposed) {
+      try {
+        client.end();
+      } catch {
+        /* ignore */
+      }
+      throw new Error(t('SSH client is closed'));
+    }
 
     this.client = client;
     const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {

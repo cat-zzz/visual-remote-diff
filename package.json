@@ -77,6 +77,12 @@
         "icon": "$(diff)"
       },
       {
+        "command": "visualRemoteDiff.openRemoteTerminal",
+        "title": "%command.openRemoteTerminal.title%",
+        "category": "Remote Diff",
+        "icon": "$(terminal)"
+      },
+      {
         "command": "visualRemoteDiff.upload",
         "title": "%command.upload.title%",
         "category": "Remote Diff",
@@ -133,13 +139,18 @@
       ],
       "view/item/context": [
         {
+          "command": "visualRemoteDiff.openRemoteTerminal",
+          "when": "view == visualRemoteDiff.view && viewItem == diffFolder.root",
+          "group": "inline@1"
+        },
+        {
           "command": "visualRemoteDiff.upload",
-          "when": "view == visualRemoteDiff.view && viewItem == diffFolder",
+          "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFolder(\\.root)?$/",
           "group": "inline@2"
         },
         {
           "command": "visualRemoteDiff.download",
-          "when": "view == visualRemoteDiff.view && viewItem == diffFolder",
+          "when": "view == visualRemoteDiff.view && viewItem =~ /^diffFolder(\\.root)?$/",
           "group": "inline@3"
         },
         {

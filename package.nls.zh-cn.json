@@ -5,6 +5,7 @@
   "command.refresh.title": "刷新差异",
   "command.openConfig.title": "打开连接配置",
   "command.openDiff.title": "打开差异",
+  "command.openRemoteTerminal.title": "打开远程终端",
   "command.upload.title": "上传到远端",
   "command.download.title": "下载到本地",
   "command.deleteRemote.title": "删除远端",
